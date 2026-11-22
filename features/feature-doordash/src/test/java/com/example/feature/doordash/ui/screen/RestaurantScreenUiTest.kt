@@ -1,5 +1,8 @@
 package com.example.feature.doordash.ui.screen
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -28,6 +31,8 @@ import org.junit.runner.RunWith
 /** Renders [RestaurantScreen] with Robolectric on top of the real ViewModel, fake API and in-memory DAO. */
 @RunWith(AndroidJUnit4::class)
 class RestaurantScreenUiTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -62,7 +67,9 @@ class RestaurantScreenUiTest {
         val viewModel = RestaurantListsViewModel(
             savedStateHandle = SavedStateHandle(),
             getRestaurantListUseCase = GetNearByRestaurantsUseCase(DoorDashRepository(apis), local),
-            likeRestaurantUseCase = LikeRestaurantUseCase(local)
+            likeRestaurantUseCase = LikeRestaurantUseCase(local),
+            observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+            reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
         )
         composeRule.setContent {
             RestaurantScreen(viewModel = viewModel, onRestaurantSelected = { selected += it })

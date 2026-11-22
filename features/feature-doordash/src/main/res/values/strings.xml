@@ -2,4 +2,20 @@
 <resources>
     <string name="title_doordash">Doordash</string>
     <string name="title_restaurant_detail">Restaurant Detail</string>
+
+    <!-- Assistant -->
+    <string name="assistant_fn_refresh_restaurants">Refresh restaurants</string>
+    <string name="assistant_fn_open_restaurant">Open a restaurant</string>
+    <string name="assistant_fn_set_restaurant_liked">Like or unlike a restaurant</string>
+    <string name="assistant_prompt_restaurant_name">Which restaurant?</string>
+    <string name="assistant_prompt_restaurant_liked">Like or unlike it?</string>
+    <string name="assistant_restaurants_refreshing">Refreshing restaurants.</string>
+    <string name="assistant_restaurant_opened">Opening %1$s.</string>
+    <string name="assistant_restaurant_liked">Liked %1$s.</string>
+    <string name="assistant_restaurant_unliked">Unliked %1$s.</string>
+    <string name="assistant_restaurant_already_liked">%1$s is already liked.</string>
+    <string name="assistant_restaurant_already_unliked">%1$s isn\'t liked.</string>
+    <string name="assistant_restaurant_not_found">I couldn\'t find a restaurant named \"%1$s\".</string>
+    <string name="assistant_restaurant_not_found_suggest">I couldn\'t find a restaurant named \"%1$s\". Did you mean %2$s?</string>
+    <string name="assistant_restaurants_load_failed">Restaurants couldn\'t be loaded, so I couldn\'t do that.</string>
 </resources>

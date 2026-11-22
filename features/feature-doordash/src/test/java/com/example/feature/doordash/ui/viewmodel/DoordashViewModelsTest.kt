@@ -1,5 +1,8 @@
 package com.example.feature.doordash.ui.viewmodel
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.example.domain.Kind
@@ -33,6 +36,8 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DoordashViewModelsTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val mainRule = MainDispatcherRule()
@@ -48,7 +53,9 @@ class DoordashViewModelsTest {
     private fun listViewModel() = RestaurantListsViewModel(
         savedStateHandle = SavedStateHandle(),
         getRestaurantListUseCase = GetNearByRestaurantsUseCase(remote, local),
-        likeRestaurantUseCase = LikeRestaurantUseCase(local)
+        likeRestaurantUseCase = LikeRestaurantUseCase(local),
+        observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+        reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
     )
 
     @Test

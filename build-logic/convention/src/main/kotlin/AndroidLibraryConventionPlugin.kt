@@ -12,7 +12,6 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
 
     private fun Project.configure() {
         applyPlugin("android-library")
-        applyPlugin("kotlin-android")
         applyPlugin("myapp-module-rules")
 
         extensions.configure<LibraryExtension> {

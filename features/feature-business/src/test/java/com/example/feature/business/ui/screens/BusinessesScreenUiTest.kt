@@ -1,5 +1,8 @@
 package com.example.feature.business.ui.screens
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
@@ -14,7 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.feature.business.FakeBusinessRepository
+import com.example.feature.business.FakeBusinessRemoteRepository
 import com.example.feature.business.FakeLocationAddressProvider
 import com.example.feature.business.business
 import com.example.feature.business.model.domain.BusinessCategory
@@ -24,7 +27,7 @@ import com.example.feature.business.model.domain.toBusinessUi
 import com.example.feature.business.ui.components.BusinessTestTags
 import com.example.feature.business.ui.viewmodel.BusinessesViewModel
 import com.example.feature.business.usecase.BuildBusinessSectionsUseCase
-import com.example.feature.business.fakeBusinessLikedStore
+import com.example.feature.business.fakeBusinessLocalRepository
 import com.example.feature.business.usecase.GetCurrentAddressUseCase
 import com.example.feature.business.usecase.ObserveLikedBusinessIdsUseCase
 import com.example.feature.business.usecase.ToggleBusinessLikeUseCase
@@ -39,23 +42,27 @@ import java.io.IOException
 /** Robolectric tests for the stateful [BusinessesScreen] wired to a real ViewModel with fake data sources. */
 @RunWith(AndroidJUnit4::class)
 class BusinessesScreenUiTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val composeRule = createComposeRule()
 
     @Test
     fun partialFailure_snackbarShowsResourceText() {
-        val repository = FakeBusinessRepository(pizza = listOf(business(id = "p1", name = "Tony's"))).apply {
+        val repository = FakeBusinessRemoteRepository(pizza = listOf(business(id = "p1", name = "Tony's"))).apply {
             beerError = IOException("boom")
         }
-        val likedStore = fakeBusinessLikedStore()
+        val localRepository = fakeBusinessLocalRepository()
         val viewModel = BusinessesViewModel(
             savedStateHandle = SavedStateHandle(),
-            searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository),
+            searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository, localRepository),
             buildBusinessSectionsUseCase = BuildBusinessSectionsUseCase(),
             getCurrentAddressUseCase = GetCurrentAddressUseCase(FakeLocationAddressProvider()),
-            observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(likedStore),
-            toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(likedStore)
+            observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(localRepository),
+            toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(localRepository),
+            observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+            reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
         )
 
         composeRule.setContent {
@@ -98,20 +105,22 @@ class BusinessesScreenUiTest {
         const val SCREEN_TAG = "businesses_screen"
     }
 
-    private val likedStore = fakeBusinessLikedStore()
+    private val localRepository = fakeBusinessLocalRepository()
 
     private fun setLikeScreen() {
-        val repository = FakeBusinessRepository(
+        val repository = FakeBusinessRemoteRepository(
             pizza = listOf(business(id = "p1", name = "Tony's")),
             beer = listOf(business(id = "b1", name = "Brewery"))
         )
         val viewModel = BusinessesViewModel(
             savedStateHandle = SavedStateHandle(),
-            searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository),
+            searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository, localRepository),
             buildBusinessSectionsUseCase = BuildBusinessSectionsUseCase(),
             getCurrentAddressUseCase = GetCurrentAddressUseCase(FakeLocationAddressProvider()),
-            observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(likedStore),
-            toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(likedStore)
+            observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(localRepository),
+            toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(localRepository),
+            observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+            reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
         )
         composeRule.setContent {
             BusinessesScreen(viewModel = viewModel, onBusinessSelected = {})
@@ -141,7 +150,7 @@ class BusinessesScreenUiTest {
         setLikeScreen()
         likeButton("b1").assertIsOff()
 
-        likedStore.toggleBusinessLiked("b1") // what the detail screen's ToggleBusinessLikeUseCase does
+        localRepository.toggleBusinessLiked("b1") // what the detail screen's ToggleBusinessLikeUseCase does
         composeRule.waitForIdle()
 
         likeButton("b1").assertIsOn()

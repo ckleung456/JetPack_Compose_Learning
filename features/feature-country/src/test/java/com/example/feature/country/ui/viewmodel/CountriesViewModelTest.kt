@@ -1,5 +1,8 @@
 package com.example.feature.country.ui.viewmodel
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.example.domain.Kind
@@ -27,6 +30,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CountriesViewModelTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val mainRule = MainDispatcherRule()
@@ -39,7 +44,9 @@ class CountriesViewModelTest {
     private fun viewModel() = CountriesViewModel(
         savedStateHandle = savedStateHandle,
         getCountriesUseCase = GetCountriesUseCase(CountryRepository(apis)),
-        searchCountriesUseCase = SearchCountriesUseCase()
+        searchCountriesUseCase = SearchCountriesUseCase(),
+        observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+        reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
     )
 
     private fun TestScope.subscribe(viewModel: CountriesViewModel) {

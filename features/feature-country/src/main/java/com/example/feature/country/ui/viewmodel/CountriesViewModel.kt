@@ -3,6 +3,21 @@ package com.example.feature.country.ui.viewmodel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.domain.assistant.AppDestination
+import com.example.domain.assistant.AssistantCommand
+import com.example.domain.assistant.AssistantOutcome
+import com.example.domain.assistant.AssistantOutcomeStatus
+import com.example.domain.assistant.outcome
+import com.example.domain.assistant.success
+import com.example.feature.country.R
+import com.example.feature.country.api.CountryRequest
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
+import com.example.shared.lib.text.FuzzyMatcher
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.presentation.model.UIState
 import com.example.presentation.model.toUiError
 import com.example.domain.usecase.UseCaseOutputWithStatus
@@ -37,13 +52,17 @@ import kotlin.time.Duration.Companion.milliseconds
 class CountriesViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val getCountriesUseCase: GetCountriesUseCase,
-    private val searchCountriesUseCase: SearchCountriesUseCase
+    private val searchCountriesUseCase: SearchCountriesUseCase,
+    private val observeAssistantCommandsUseCase: ObserveAssistantCommandsUseCase,
+    private val reportAssistantOutcomeUseCase: ReportAssistantOutcomeUseCase
 ) : ViewModel() {
     companion object {
         private const val TAG = "GetCountriesViewModel"
         private const val ARGUMENT_COUNTRIES = "$TAG.COUNTRIES"
 
         private const val SEARCH_DEBOUNCE_MILLIS = 300L
+        /** How long an assistant command that needs the list waits for it to load. */
+        internal const val ASSISTANT_LOAD_WAIT_MILLIS = 12_000L
     }
 
     private val _countries: List<CountryItem>
@@ -85,6 +104,55 @@ class CountriesViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .debounce(SEARCH_DEBOUNCE_MILLIS.milliseconds)
                 .collectLatest { query -> runSearch(query = query) }
+        }
+        observeAssistantCommands()
+    }
+
+    private fun observeAssistantCommands() {
+        observeAssistantCommandsUseCase(AppDestination.COUNTRIES)
+            .onEach { command ->
+                viewModelScope.launch { reportAssistantOutcomeUseCase(handleAssistantCommand(command)) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private suspend fun handleAssistantCommand(command: AssistantCommand): AssistantOutcome {
+        val request = CountryRequest.from(command)
+            ?: return command.outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
+        // Searching and opening both need the list; the screen starts loading it when it appears.
+        val loaded = withTimeoutOrNull(ASSISTANT_LOAD_WAIT_MILLIS.milliseconds) {
+            _uiState.first { it is UIState.Success || it is UIState.Error }
+        }
+        if (loaded !is UIState.Success) {
+            return command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_country_load_failed)
+        }
+        return when (request) {
+            is CountryRequest.Search -> {
+                if (!loaded.data.searchState.isActive) triggerSearch()
+                updateSearchQuery(request.query)
+                command.success(R.string.assistant_country_searched, request.query)
+            }
+            CountryRequest.ClearSearch -> {
+                clearSearchQuery()
+                command.success(R.string.assistant_country_search_cleared)
+            }
+            is CountryRequest.Open -> {
+                val countries = _countries.filterIsInstance<CountryItem.CountryInfo>().map { it.country }
+                val found = FuzzyMatcher.find(request.name, countries) { listOf(it.name, it.code, it.capital) }
+                val match = found.match
+                when {
+                    match != null -> {
+                        onSelectedCountry(match)
+                        command.success(R.string.assistant_country_opened, match.name.orEmpty())
+                    }
+                    found.alternatives.isEmpty() ->
+                        command.outcome(AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_country_not_found, request.name)
+                    else -> command.outcome(
+                        AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_country_not_found_suggest,
+                        request.name, found.alternatives.joinToString(" / ") { it.name.orEmpty() }
+                    )
+                }
+            }
         }
     }
 

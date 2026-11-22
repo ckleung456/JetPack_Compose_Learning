@@ -13,14 +13,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.feature.business.FakeBusinessRepository
+import com.example.feature.business.FakeBusinessRemoteRepository
 import com.example.feature.business.businessDetail
 import com.example.feature.business.model.domain.Hours
 import com.example.feature.business.model.domain.Open
 import com.example.feature.business.model.domain.SpecialHour
 import com.example.feature.business.ui.components.BusinessTestTags
 import com.example.feature.business.ui.viewmodel.BusinessDetailViewModel
-import com.example.feature.business.fakeBusinessLikedStore
+import com.example.feature.business.fakeBusinessLocalRepository
 import com.example.feature.business.usecase.GetBusinessDetailUseCase
 import com.example.feature.business.usecase.ToggleBusinessLikeUseCase
 import com.example.network.RetrofitException
@@ -37,9 +37,9 @@ class BusinessDetailScreenUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val repository = FakeBusinessRepository(detail = businessDetail(id = "abc"))
+    private val repository = FakeBusinessRemoteRepository(detail = businessDetail(id = "abc"))
     private var backClicks = 0
-    private val likedStore = fakeBusinessLikedStore()
+    private val likedStore = fakeBusinessLocalRepository()
 
     private fun setScreen() {
         val viewModel = BusinessDetailViewModel(

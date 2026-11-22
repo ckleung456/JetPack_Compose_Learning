@@ -10,7 +10,7 @@ import androidx.navigation3.runtime.NavKey
 import com.example.presentation.navigation.model.BottomNavItem
 import com.example.presentation.navigation.module.Navigator
 import com.example.feature.business.R
-import com.example.feature.business.model.domain.BusinessRoute
+import com.example.feature.business.api.BusinessRoute
 import com.example.feature.business.ui.screens.BusinessDetailScreen
 import com.example.feature.business.ui.screens.BusinessesScreen
 import com.example.feature.business.ui.viewmodel.BusinessDetailViewModel

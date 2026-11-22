@@ -1,5 +1,8 @@
 package com.example.feature.country.ui.screens
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -29,6 +32,8 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class CountriesScreenUiTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -42,7 +47,9 @@ class CountriesScreenUiTest {
         val viewModel = CountriesViewModel(
             savedStateHandle = SavedStateHandle(),
             getCountriesUseCase = GetCountriesUseCase(CountryRepository(apis)),
-            searchCountriesUseCase = SearchCountriesUseCase()
+            searchCountriesUseCase = SearchCountriesUseCase(),
+            observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+            reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
         )
         composeRule.setContent {
             CountriesScreen(viewModel = viewModel, onSelectedCountry = { selected += it })

@@ -6,3 +6,7 @@ plugins {
 android {
     namespace = "com.example.feature.doordash"
 }
+
+dependencies {
+    implementation(project(":feature-doordash-api"))
+}

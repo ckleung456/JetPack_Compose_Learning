@@ -8,5 +8,6 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature-country-api"))
     implementation(libs.kotlinx.immutable)
 }

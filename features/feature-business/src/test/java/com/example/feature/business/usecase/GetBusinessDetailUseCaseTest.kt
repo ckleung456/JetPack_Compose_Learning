@@ -1,10 +1,10 @@
 package com.example.feature.business.usecase
 
 import com.example.domain.usecase.UseCaseOutputWithStatus
-import com.example.feature.business.FakeBusinessRepository
+import com.example.feature.business.FakeBusinessRemoteRepository
 import com.example.feature.business.MainDispatcherRule
 import com.example.feature.business.businessDetail
-import com.example.feature.business.fakeBusinessLikedStore
+import com.example.feature.business.fakeBusinessLocalRepository
 import com.example.feature.business.model.domain.toBusinessDetailUi
 import com.example.network.RetrofitException
 import app.cash.turbine.test
@@ -22,8 +22,8 @@ class GetBusinessDetailUseCaseTest {
     @get:Rule
     val mainRule = MainDispatcherRule()
 
-    private val repository = FakeBusinessRepository(detail = businessDetail(id = "abc"))
-    private val likedStore = fakeBusinessLikedStore()
+    private val repository = FakeBusinessRemoteRepository(detail = businessDetail(id = "abc"))
+    private val likedStore = fakeBusinessLocalRepository()
     private val useCase = GetBusinessDetailUseCase(repository, likedStore)
 
     @Test

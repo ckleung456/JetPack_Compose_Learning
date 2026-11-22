@@ -3,7 +3,7 @@ package com.example.feature.business.usecase
 import app.cash.turbine.test
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.business.MainDispatcherRule
-import com.example.feature.business.fakeBusinessLikedStore
+import com.example.feature.business.fakeBusinessLocalRepository
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,7 +16,7 @@ class LikeUseCasesTest {
     @get:Rule
     val mainRule = MainDispatcherRule()
 
-    private val store = fakeBusinessLikedStore()
+    private val store = fakeBusinessLocalRepository()
     private val toggle = ToggleBusinessLikeUseCase(store)
     private val observe = ObserveLikedBusinessIdsUseCase(store)
 

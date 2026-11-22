@@ -1,11 +1,17 @@
 package com.example.myapplication.module.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
@@ -15,20 +21,27 @@ import com.example.presentation.navigation.module.Navigator
 import com.example.presentation.navigation.module.rememberNavigationState
 import com.example.presentation.navigation.module.toEntries
 import com.example.presentation.AppNavigationBar
+import com.example.feature.assistant.ui.AssistantOverlay
 import com.example.feature.business.module.navigation.BusinessNavEntries
 import com.example.feature.business.module.navigation.businessRouteTopDestination
 import com.example.feature.business.module.navigation.businessScreensList
-import com.example.feature.country.model.domain.CountryRoute
+import com.example.feature.country.api.CountryRoute
 import com.example.feature.country.module.navigation.CountryNavEntries
 import com.example.feature.country.module.navigation.countryRouteTopDestination
 import com.example.feature.country.module.navigation.countryScreensList
 import com.example.feature.doordash.module.navigation.DoorDashNavEntries
 import com.example.feature.doordash.module.navigation.doordashRouteTopDestination
 import com.example.feature.doordash.module.navigation.doordashScreensList
+import com.example.myapplication.viewmodel.AppShellViewModel
+import com.example.feature.assistant.navigation.toAppDestination
+import com.example.feature.assistant.navigation.toNavKey
+import com.example.shared.lib.ObserveAsEvents
+import com.example.shared.lib.assistant.NavigationRequest
 
 @Composable
 fun AppFeatureNavigation(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shellViewModel: AppShellViewModel = hiltViewModel(),
 ) {
     val topDestinations = listOf<Pair<NavKey, BottomNavItem>>(
         countryRouteTopDestination(),
@@ -48,8 +61,20 @@ fun AppFeatureNavigation(
         Navigator(navigationState)
     }
 
+    // The assistant asks the shell to change screens; the shell tells it which tab is showing.
+    ObserveAsEvents(shellViewModel.navigationRequests) { request ->
+        when (request) {
+            is NavigationRequest.To -> navigator.navigate(request.destination.toNavKey(), resetAtFront = request.popToRoot)
+            NavigationRequest.Back -> navigator.goBack()
+        }
+    }
+    LaunchedEffect(navigationState.topLevelRoute) {
+        shellViewModel.onTabChanged(navigationState.topLevelRoute.toAppDestination())
+    }
+
     Scaffold(
         modifier = modifier,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0), // Only the bottom bar is the shell's; each screen's own Scaffold/AppTopBar handles the status bar.
         bottomBar = {
             AppNavigationBar(
                 selectedKey = navigationState.topLevelRoute,
@@ -60,20 +85,28 @@ fun AppFeatureNavigation(
             )
         }
     ) { innerPadding ->
-        NavDisplay(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            onBack = {
-                navigator.goBack()
-            },
-            entries = navigationState.toEntries(
-                entryProvider {
-                    CountryNavEntries(navigator = navigator)
-                    DoorDashNavEntries(navigator = navigator)
-                    BusinessNavEntries(navigator = navigator)
-                }
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)   // Tell nested insets users (screen Scaffolds, the assistant's imePadding) this space is taken,
+                                                                    // so they don't add it again.
+        ) {
+            NavDisplay(
+                modifier = Modifier.fillMaxSize(),
+                onBack = {
+                    navigator.goBack()
+                },
+                entries = navigationState.toEntries(
+                    entryProvider {
+                        CountryNavEntries(navigator = navigator)
+                        DoorDashNavEntries(navigator = navigator)
+                        BusinessNavEntries(navigator = navigator)
+                    }
+                )
             )
-        )
+            // App-wide assistant: floats above every screen, just over the bottom navigation bar.
+            AssistantOverlay(modifier = Modifier.padding(16.dp))
+        }
     }
 }

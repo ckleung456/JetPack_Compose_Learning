@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Describes this app's AppFunctions to system agents (read by androidx.appfunctions). -->
+<AppFunctionAppMetadata xmlns:appfunctions="http://schemas.android.com/apk/androidx.appfunctions"
+    appfunctions:displayDescription="Browse countries, DoorDash restaurants and nearby pizza and beer places."
+    appfunctions:instructions="Use handleAssistantRequest to pass the user's request in their own words. Use the specific functions (searchBusinesses, openCountry, setBusinessLiked, ...) when the intent and values are already known. The app must be open on screen for section functions to finish." />

@@ -14,7 +14,7 @@ class AndroidComposeConventionPlugin : Plugin<Project> {
     private fun Project.configure() {
         applyPlugin("kotlin-compose")
 
-        val android = extensions.getByName("android") as CommonExtension<*, *, *, *, *, *>
+        val android = extensions.getByName("android") as CommonExtension
         android.apply {
             buildFeatures.compose = true
             // Robolectric Compose UI tests resolve real string resources.

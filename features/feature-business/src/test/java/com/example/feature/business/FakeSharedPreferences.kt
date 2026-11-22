@@ -1,9 +1,9 @@
 package com.example.feature.business
 
 import android.content.SharedPreferences
-import com.example.feature.business.module.domain.BusinessLikedStore
+import com.example.feature.business.module.domain.BusinessLocalRepository
 
-/** Minimal in-memory [SharedPreferences] so the real [BusinessLikedStore] can be used in plain JVM tests. */
+/** Minimal in-memory [SharedPreferences] so the real [BusinessLocalRepository] can be used in plain JVM tests. */
 class FakeSharedPreferences : SharedPreferences {
     private val values = mutableMapOf<String, Any?>()
 
@@ -38,4 +38,4 @@ class FakeSharedPreferences : SharedPreferences {
     }
 }
 
-fun fakeBusinessLikedStore(prefs: SharedPreferences = FakeSharedPreferences()) = BusinessLikedStore(prefs)
+fun fakeBusinessLocalRepository(prefs: SharedPreferences = FakeSharedPreferences()) = BusinessLocalRepository(prefs)

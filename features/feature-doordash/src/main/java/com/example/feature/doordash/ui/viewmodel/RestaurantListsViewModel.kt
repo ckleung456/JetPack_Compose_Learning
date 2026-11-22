@@ -3,9 +3,25 @@ package com.example.feature.doordash.ui.viewmodel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.domain.assistant.AppDestination
+import com.example.domain.assistant.AssistantCommand
+import com.example.domain.assistant.AssistantOutcome
+import com.example.domain.assistant.AssistantOutcomeStatus
+import com.example.domain.assistant.outcome
+import com.example.domain.assistant.success
+import com.example.feature.doordash.R
+import com.example.feature.doordash.api.DoordashRequest
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
+import com.example.shared.lib.text.FuzzyMatcher
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.presentation.model.UIState
 import com.example.presentation.model.toUiError
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.doordash.model.domain.DoordashDefaults
 import com.example.feature.doordash.model.domain.LikedStatus
 import com.example.feature.doordash.model.domain.RestaurantDataModel
 import com.example.feature.doordash.model.domain.usecase.GetNearByRestaurantInput
@@ -23,16 +39,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 @HiltViewModel
 class RestaurantListsViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val getRestaurantListUseCase: GetNearByRestaurantsUseCase,
-    private val likeRestaurantUseCase: LikeRestaurantUseCase
+    private val likeRestaurantUseCase: LikeRestaurantUseCase,
+    private val observeAssistantCommandsUseCase: ObserveAssistantCommandsUseCase,
+    private val reportAssistantOutcomeUseCase: ReportAssistantOutcomeUseCase
 ) : ViewModel() {
     companion object {
-        private const val DOOR_DASH_LAT = 37.422740F
-        private const val DOOR_DASH_LNG = -122.139956F
+        /** How long an assistant command that needs the list waits for it to load. */
+        internal const val ASSISTANT_LOAD_WAIT_MILLIS = 12_000L
     }
 
     private var hasLoaded = false
@@ -54,11 +73,16 @@ class RestaurantListsViewModel @Inject constructor(
     private val _selectedRestaurant = Channel<Long>(Channel.BUFFERED)
     val selectedRestaurant: Flow<Long> = _selectedRestaurant.receiveAsFlow()
 
+    init {
+        // After the properties above: a waiting command is handled straight away and uses them.
+        observeAssistantCommands()
+    }
+
 
     // TODO: should call this using map geo point
     fun getRestaurants(
-        lat: Float = DOOR_DASH_LAT,
-        lng: Float = DOOR_DASH_LNG
+        lat: Float = DoordashDefaults.LAT,
+        lng: Float = DoordashDefaults.LNG
     ) {
         viewModelScope.launch {
             getRestaurantListUseCase(
@@ -76,6 +100,67 @@ class RestaurantListsViewModel @Inject constructor(
                         state.error.toUiError()
                     }
                 }
+            }
+        }
+    }
+
+    private fun observeAssistantCommands() {
+        observeAssistantCommandsUseCase(AppDestination.DOORDASH)
+            .onEach { command ->
+                viewModelScope.launch { reportAssistantOutcomeUseCase(handleAssistantCommand(command)) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private suspend fun handleAssistantCommand(command: AssistantCommand): AssistantOutcome {
+        val request = DoordashRequest.from(command)
+            ?: return command.outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
+        if (request == DoordashRequest.Refresh) {
+            hasLoaded = true
+            getRestaurants()
+            return command.success(R.string.assistant_restaurants_refreshing)
+        }
+        val name = when (request) {
+            is DoordashRequest.Open -> request.name
+            is DoordashRequest.SetLiked -> request.name
+            DoordashRequest.Refresh -> error("handled above")
+        }
+        // The screen starts loading the list when it appears.
+        val loaded = withTimeoutOrNull(ASSISTANT_LOAD_WAIT_MILLIS.milliseconds) {
+            _uiState.first { it is UIState.Success || it is UIState.Error }
+        }
+        val restaurants = (loaded as? UIState.Success)?.data
+            ?: return command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_restaurants_load_failed)
+        val found = FuzzyMatcher.find(name, restaurants) { listOf(it.first.name) }
+        val (restaurant, status) = found.match ?: return if (found.alternatives.isEmpty()) {
+            command.outcome(AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_restaurant_not_found, name)
+        } else {
+            command.outcome(
+                AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_restaurant_not_found_suggest,
+                name, found.alternatives.joinToString(" / ") { it.first.name.orEmpty() }
+            )
+        }
+        val restaurantName = restaurant.name.orEmpty()
+        return when (request) {
+            is DoordashRequest.SetLiked -> {
+                val isLiked = status == LikedStatus.LIKED
+                if (isLiked == request.liked) {
+                    command.success(
+                        if (isLiked) R.string.assistant_restaurant_already_liked else R.string.assistant_restaurant_already_unliked,
+                        restaurantName
+                    )
+                } else {
+                    // The use case toggles from the current status.
+                    likedRestaurant(restaurantId = restaurant.id, likedStatus = status).join()
+                    command.success(
+                        if (request.liked) R.string.assistant_restaurant_liked else R.string.assistant_restaurant_unliked,
+                        restaurantName
+                    )
+                }
+            }
+            else -> {
+                onSelectedRestaurant(restaurant.id)
+                command.success(R.string.assistant_restaurant_opened, restaurantName)
             }
         }
     }

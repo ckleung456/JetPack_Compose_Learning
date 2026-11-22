@@ -7,6 +7,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature-business-api"))
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.kotlinx.immutable)
 }

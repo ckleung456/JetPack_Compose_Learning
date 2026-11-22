@@ -68,4 +68,42 @@
     <string name="location_error_disabled">Location services are turned off.</string>
     <string name="location_error_unavailable">Couldn\'t get your current location.</string>
     <string name="location_error_geocoder">Couldn\'t find an address for your location.</string>
+
+    <!-- Assistant -->
+    <string name="assistant_fn_search_businesses">Search businesses</string>
+    <string name="assistant_fn_find_businesses">Find businesses at an address</string>
+    <string name="assistant_fn_filter_businesses">Filter businesses</string>
+    <string name="assistant_fn_set_business_address">Change the business address</string>
+    <string name="assistant_fn_use_current_location">Use my location for businesses</string>
+    <string name="assistant_fn_refresh_businesses">Refresh businesses</string>
+    <string name="assistant_fn_open_business">Open a business</string>
+    <string name="assistant_fn_set_business_liked">Like or unlike a business</string>
+    <string name="assistant_prompt_business_query">What should I search businesses for?</string>
+    <string name="assistant_prompt_business_category">Which places: pizza, beer or all?</string>
+    <string name="assistant_prompt_business_address">Which address should I search near?</string>
+    <string name="assistant_prompt_business_name">Which business?</string>
+    <string name="assistant_prompt_business_liked">Like or unlike it?</string>
+    <string name="assistant_business_searched">Searching businesses for \"%1$s\".</string>
+    <string name="assistant_business_filtered_all">Showing all places.</string>
+    <string name="assistant_business_filtered_pizza">Showing pizza places.</string>
+    <string name="assistant_business_filtered_beer">Showing beer places.</string>
+    <string name="assistant_business_address_set">Searching near %1$s.</string>
+    <string name="assistant_business_locating">Using your current location. Allow location access if asked.</string>
+    <string name="assistant_business_refreshing">Refreshing businesses.</string>
+    <string name="assistant_business_opened">Opening %1$s.</string>
+    <string name="assistant_business_liked">Liked %1$s.</string>
+    <string name="assistant_business_unliked">Unliked %1$s.</string>
+    <string name="assistant_business_already_liked">%1$s is already liked.</string>
+    <string name="assistant_business_already_unliked">%1$s isn\'t liked.</string>
+    <string name="assistant_business_not_found">I couldn\'t find a business named \"%1$s\".</string>
+    <string name="assistant_business_not_found_suggest">I couldn\'t find a business named \"%1$s\". Did you mean %2$s?</string>
+    <string name="assistant_business_load_failed">Businesses couldn\'t be loaded, so I couldn\'t do that.</string>
+    <!-- Find results: %1$s count, %2$s address, %3$s names, %4$s the name text searched for. -->
+    <string name="assistant_business_found_all">Places near %2$s (%1$s): %3$s</string>
+    <string name="assistant_business_found_all_query">Places near %2$s matching \"%4$s\" (%1$s): %3$s</string>
+    <string name="assistant_business_found_pizza">Pizza places near %2$s (%1$s): %3$s</string>
+    <string name="assistant_business_found_pizza_query">Pizza places near %2$s matching \"%4$s\" (%1$s): %3$s</string>
+    <string name="assistant_business_found_beer">Beer places near %2$s (%1$s): %3$s</string>
+    <string name="assistant_business_found_beer_query">Beer places near %2$s matching \"%4$s\" (%1$s): %3$s</string>
+    <string name="assistant_business_found_none">Nothing matched near %1$s.</string>
 </resources>

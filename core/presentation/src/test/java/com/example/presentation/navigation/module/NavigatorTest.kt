@@ -5,6 +5,7 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import com.example.presentation.navigation.model.NavigationState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 /**
@@ -100,5 +101,18 @@ class NavigatorTest {
 
         assertEquals(Business, state.topLevelRoute)
         assertEquals(listOf<NavKey>(Business), state.backStacks.getValue(Business).toList())
+    }
+
+    @Test
+    fun `resetAtFront keeps the tab's existing root entry`() {
+        navigator.navigate(Business)
+        val root = state.backStacks.getValue(Business).first()
+        navigator.navigate(Detail("abc"))
+        navigator.navigate(Detail("def"))
+
+        navigator.navigate(Business, resetAtFront = true)
+
+        // Same instance: the root screen (and its ViewModel) is kept rather than recreated.
+        assertSame(root, state.backStacks.getValue(Business).single())
     }
 }

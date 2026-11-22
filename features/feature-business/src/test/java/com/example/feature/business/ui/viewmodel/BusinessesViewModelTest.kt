@@ -1,16 +1,19 @@
 package com.example.feature.business.ui.viewmodel
 
+import com.example.shared.lib.assistant.AssistantCommandBus
+import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
+import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
 import app.cash.turbine.test
 import androidx.lifecycle.SavedStateHandle
 import com.example.domain.Kind
 import com.example.domain.Result
 import com.example.domain.location.LocationError
-import com.example.feature.business.FakeBusinessRepository
+import com.example.feature.business.FakeBusinessRemoteRepository
 import com.example.feature.business.FakeLocationAddressProvider
 import com.example.feature.business.MainDispatcherRule
 import com.example.feature.business.R
 import com.example.feature.business.business
-import com.example.feature.business.fakeBusinessLikedStore
+import com.example.feature.business.fakeBusinessLocalRepository
 import com.example.feature.business.model.domain.BusinessLikeStatus
 import com.example.feature.business.model.domain.AddressDialogUi
 import com.example.feature.business.model.domain.BusinessCategory
@@ -38,27 +41,32 @@ import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BusinessesViewModelTest {
+    private val assistantBus = AssistantCommandBus()
+
 
     @get:Rule
     val mainRule = MainDispatcherRule()
 
-    private val repository = FakeBusinessRepository(
+    private val repository = FakeBusinessRemoteRepository(
         pizza = listOf(business(id = "p1", name = "Tony's"), business(id = "p2", name = "Apizza")),
         beer = listOf(business(id = "b1", name = "Brewery"))
     )
     private val locationProvider = FakeLocationAddressProvider()
-    private val likedStore = fakeBusinessLikedStore()
+    private val localRepository = fakeBusinessLocalRepository()
 
     private fun viewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()) = BusinessesViewModel(
         savedStateHandle = savedStateHandle,
-        searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository),
+        searchPizzaAndBeerUseCase = SearchPizzaAndBeerUseCase(repository, localRepository),
         buildBusinessSectionsUseCase = BuildBusinessSectionsUseCase(),
         getCurrentAddressUseCase = GetCurrentAddressUseCase(locationProvider),
-        observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(likedStore),
-        toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(likedStore)
+        observeLikedBusinessIdsUseCase = ObserveLikedBusinessIdsUseCase(localRepository),
+        toggleBusinessLikeUseCase = ToggleBusinessLikeUseCase(localRepository),
+        observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(assistantBus),
+        reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(assistantBus)
     )
 
     /** uiState only starts loading while subscribed, so keep a collector alive for the test. */
@@ -130,7 +138,7 @@ class BusinessesViewModelTest {
         assertEquals("tony", viewModel.state.searchQuery)
         assertEquals(2, viewModel.sections.size)
 
-        advanceTimeBy(301)
+        advanceTimeBy(301.milliseconds)
 
         assertEquals(mapOf(BusinessCategory.PIZZA to listOf("Tony's")), viewModel.sections.names())
         assertEquals("tony", savedStateHandle["BusinessesViewModel.query"])
@@ -262,7 +270,7 @@ class BusinessesViewModelTest {
 
         // Leave the screen long enough for WhileSubscribed(5_000) to stop upstream, then come back.
         first.cancel()
-        advanceTimeBy(6_000)
+        advanceTimeBy(6_000.milliseconds)
         subscribe(viewModel)
 
         assertEquals(1, repository.requestedLocations.size)
@@ -279,7 +287,7 @@ class BusinessesViewModelTest {
         assertEquals(UIState.Loading, viewModel.state.content)
 
         first.cancel()
-        advanceTimeBy(6_000)
+        advanceTimeBy(6_000.milliseconds)
         subscribe(viewModel)
 
         assertEquals(1, repository.requestedLocations.size)
@@ -333,7 +341,7 @@ class BusinessesViewModelTest {
         assertEquals(UIState.Error(message = "pizza down", kind = Kind.UNEXPECTED), viewModel.state.content)
 
         first.cancel()
-        advanceTimeBy(6_000)
+        advanceTimeBy(6_000.milliseconds)
         repository.pizzaError = null
         repository.beerError = null
         subscribe(viewModel)
@@ -441,14 +449,14 @@ class BusinessesViewModelTest {
         subscribe(viewModel)
         assertEquals(BusinessLikeStatus.UNLIKED, viewModel.likeStatusOf("b1"))
 
-        ToggleBusinessLikeUseCase(likedStore)("b1").collect {} // what BusinessDetailViewModel does
+        ToggleBusinessLikeUseCase(localRepository)("b1").collect {} // what BusinessDetailViewModel does
 
         assertEquals(BusinessLikeStatus.LIKED, viewModel.likeStatusOf("b1"))
     }
 
     @Test
     fun `likes persisted earlier are shown on first load`() = runTest {
-        likedStore.toggleBusinessLiked("p2")
+        localRepository.toggleBusinessLiked("p2")
         val viewModel = viewModel()
         subscribe(viewModel)
 

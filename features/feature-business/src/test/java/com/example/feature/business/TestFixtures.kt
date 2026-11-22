@@ -5,7 +5,7 @@ import com.example.domain.location.LocationAddressProvider
 import com.example.domain.location.LocationError
 import com.example.feature.business.model.domain.Business
 import com.example.feature.business.model.domain.BusinessDetail
-import com.example.feature.business.module.network.BusinessRepository
+import com.example.feature.business.module.network.BusinessRemoteRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,11 +76,11 @@ fun businessDetail(id: String = "id-1") = BusinessDetail(
     menu = null
 )
 
-class FakeBusinessRepository(
+class FakeBusinessRemoteRepository(
     var pizza: List<Business> = emptyList(),
     var beer: List<Business> = emptyList(),
     var detail: BusinessDetail = businessDetail()
-) : BusinessRepository {
+) : BusinessRemoteRepository {
     var pizzaError: Throwable? = null
     var beerError: Throwable? = null
     var detailError: Throwable? = null

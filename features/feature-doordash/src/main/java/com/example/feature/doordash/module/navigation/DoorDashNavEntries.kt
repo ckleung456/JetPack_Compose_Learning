@@ -10,7 +10,7 @@ import androidx.navigation3.runtime.NavKey
 import com.example.presentation.navigation.model.BottomNavItem
 import com.example.presentation.navigation.module.Navigator
 import com.example.feature.doordash.R
-import com.example.feature.doordash.model.domain.DoordashRoute
+import com.example.feature.doordash.api.DoordashRoute
 import com.example.feature.doordash.ui.screen.RestaurantDetailScreen
 import com.example.feature.doordash.ui.screen.RestaurantScreen
 import com.example.feature.doordash.ui.viewmodel.RestaurantDetailViewModel

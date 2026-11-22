@@ -13,7 +13,6 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
 
     private fun Project.configure() {
         applyPlugin("android-application")
-        applyPlugin("kotlin-android")
         applyPlugin("myapp-module-rules")
 
         extensions.configure<ApplicationExtension> {

@@ -26,6 +26,14 @@ dependencies {
     implementation(project(":feature-country"))
     implementation(project(":feature-doordash"))
     implementation(project(":feature-business"))
+    implementation(project(":feature-assistant"))
+    implementation(project(":feature-country-api"))
+    implementation(project(":feature-doordash-api"))
+    implementation(project(":feature-business-api"))
+    implementation(project(":core:shared-lib"))
+
+    implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -38,6 +46,11 @@ dependencies {
     // nav 3
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.navigation3.runtime)
+
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.junit)
 
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }

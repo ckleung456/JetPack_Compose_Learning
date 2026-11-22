@@ -2,7 +2,6 @@ import com.example.myapplication.buildlogic.addDependency
 import com.example.myapplication.buildlogic.applyPlugin
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.kotlin.dsl.project
 
 /**
  * A feature API module (`:feature-<name>-api`): the small contract one feature shares with others, such as
@@ -21,5 +20,7 @@ class AndroidFeatureApiConventionPlugin : Plugin<Project> {
 
         dependencies.add("api", project(":core:domain"))
         addDependency("api", "kotlinx-serialization-core")
+        // Route keys implement Navigation 3's NavKey.
+        addDependency("api", "androidx-navigation3-runtime")
     }
 }

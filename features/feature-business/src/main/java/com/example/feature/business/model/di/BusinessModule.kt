@@ -1,10 +1,15 @@
 package com.example.feature.business.model.di
 
+import com.example.domain.assistant.AssistantSkill
 import com.example.feature.business.BuildConfig
+import com.example.feature.business.api.BusinessQueries
+import com.example.feature.business.assistant.BusinessAssistantSkill
+import com.example.feature.business.assistant.BusinessQueriesImpl
+import dagger.multibindings.IntoSet
 import com.example.feature.business.module.network.AuthInterceptor
 import com.example.feature.business.module.network.BusinessApi
-import com.example.feature.business.module.network.BusinessRepository
-import com.example.feature.business.module.network.BusinessRepositoryImp
+import com.example.feature.business.module.network.BusinessRemoteRepository
+import com.example.feature.business.module.network.BusinessRemoteRepositoryImp
 import com.example.network.FlowErrorHandlingCallAdapterFactory
 import dagger.Binds
 import dagger.Module
@@ -22,7 +27,15 @@ import javax.inject.Singleton
 abstract class BusinessModule {
     @Binds
     @Singleton
-    abstract fun bindBusinessRepository(impl: BusinessRepositoryImp): BusinessRepository
+    abstract fun bindBusinessRepository(impl: BusinessRemoteRepositoryImp): BusinessRemoteRepository
+
+    @Binds
+    @IntoSet
+    abstract fun bindAssistantSkill(impl: BusinessAssistantSkill): AssistantSkill
+
+    /** Shared with other modules through :feature-business-api. */
+    @Binds
+    abstract fun bindBusinessQueries(impl: BusinessQueriesImpl): BusinessQueries
 
     companion object {
         @Singleton

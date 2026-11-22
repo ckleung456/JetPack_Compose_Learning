@@ -7,8 +7,14 @@ class Navigator(val state: NavigationState) {
     fun navigate(route: NavKey, resetAtFront: Boolean = false) {
         if (route in state.backStacks.keys) {
             if (resetAtFront) {
-                state.backStacks[route]?.clear()
-                state.backStacks[route]?.add(route)
+                val stack = state.backStacks.getValue(route)
+                if (stack.firstOrNull() == route) {
+                    // Pop back to the existing root entry, so its ViewModel (and saved state) is kept.
+                    while (stack.size > 1) stack.removeAt(stack.lastIndex)
+                } else {
+                    stack.clear()
+                    stack.add(route)
+                }
             }
             state.topLevelRoute = route
         } else {
