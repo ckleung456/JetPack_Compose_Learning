@@ -22,6 +22,8 @@ import com.example.feature.business.api.BusinessCategoryChoice
 import com.example.feature.business.api.BusinessRequest
 import com.example.feature.country.api.CountryRequest
 import com.example.feature.doordash.api.DoordashRequest
+import com.example.feature.video.api.VideoAutoplayChoice
+import com.example.feature.video.api.VideoRequest
 import com.example.presentation.model.asString
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -127,6 +129,20 @@ class AssistantAppFunctions @Inject constructor(
     suspend fun openRestaurant(name: String) = run(DoordashRequest.Open(name).toCommand())
 
     suspend fun setRestaurantLiked(name: String, liked: Boolean) = run(DoordashRequest.SetLiked(name, liked).toCommand())
+
+    /**
+     * Opens the video feed. [autoplay] is "on" or "off" (saved as the autoplay setting); blank keeps the setting.
+     */
+    suspend fun openVideos(autoplay: String): String {
+        val choice = autoplay.trim().lowercase().takeIf { it.isNotEmpty() }?.let {
+            VideoAutoplayChoice.fromArg(it)
+                ?: throw AssistantFunctionException(AssistantOutcomeStatus.INVALID_ARGUMENT, "autoplay must be \"on\", \"off\" or blank")
+        }
+        return run(VideoRequest.OpenFeed(choice?.enabled).toCommand())
+    }
+
+    /** Saves whether feed videos start on their own. */
+    suspend fun setVideoAutoplay(enabled: Boolean) = run(VideoRequest.SetAutoplay(enabled).toCommand())
 
     /** Refreshes a section's list: "business" or "doordash". */
     suspend fun refresh(feature: String): String {

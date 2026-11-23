@@ -116,6 +116,7 @@ class FtsIntentResolver @Inject constructor(
         AppDestination.BUSINESS to SynonymLexicon.BUSINESS,
         AppDestination.DOORDASH to SynonymLexicon.RESTAURANT,
         AppDestination.COUNTRIES to SynonymLexicon.COUNTRY,
+        AppDestination.VIDEO to SynonymLexicon.VIDEO,
     )
 
     internal data class Scored(val spec: AssistantFunctionSpec, val score: Double, val args: Map<String, String>)

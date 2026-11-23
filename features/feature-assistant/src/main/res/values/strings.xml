@@ -8,7 +8,7 @@
     <string name="assistant_greeting">Hi! I can open any section and do things there for you, like searching, filtering, opening or liking places. What would you like to do?</string>
 
     <string name="assistant_not_understood">Sorry, I didn\'t get that. Here are some things you can ask:</string>
-    <string name="assistant_help">I can open a section (Countries, DoorDash, Business) and act on it: search countries, open a country, search or filter businesses, change the address, open or like a business or restaurant, and refresh lists. Try one of these:</string>
+    <string name="assistant_help">I can open a section (Countries, DoorDash, Business, Videos) and act on it: search countries, open a country, search or filter businesses, change the address, open or like a business or restaurant, refresh lists, and turn video autoplay on or off. Try one of these:</string>
     <string name="assistant_clarify">Did you mean one of these?</string>
 
     <!-- Starter suggestions, sent as typed text -->
@@ -16,15 +16,17 @@
     <string name="assistant_starter_search_countries">Find countries starting with ca</string>
     <string name="assistant_starter_filter_beer">Show only beer places</string>
     <string name="assistant_starter_open_doordash">Take me to DoorDash</string>
+    <string name="assistant_starter_open_videos">Open videos without autoplay</string>
 
     <!-- Global functions -->
     <string name="assistant_fn_open_feature">Open a section</string>
     <string name="assistant_fn_go_back">Go back</string>
     <string name="assistant_fn_help">Show what I can do</string>
-    <string name="assistant_prompt_destination">Which section: Countries, DoorDash or Business?</string>
+    <string name="assistant_prompt_destination">Which section: Countries, DoorDash, Business or Videos?</string>
     <string name="assistant_opened_countries">Opening Countries.</string>
     <string name="assistant_opened_doordash">Opening DoorDash.</string>
     <string name="assistant_opened_business">Opening Business.</string>
+    <string name="assistant_opened_videos">Opening Videos.</string>
     <string name="assistant_went_back">Going back.</string>
 
     <!-- Default outcome messages, used when a feature doesn't give its own -->

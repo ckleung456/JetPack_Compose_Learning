@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -21,6 +22,8 @@ import com.example.presentation.navigation.module.Navigator
 import com.example.presentation.navigation.module.rememberNavigationState
 import com.example.presentation.navigation.module.toEntries
 import com.example.presentation.AppNavigationBar
+import com.example.presentation.ImmersiveModeState
+import com.example.presentation.LocalImmersiveMode
 import com.example.feature.assistant.ui.AssistantOverlay
 import com.example.feature.business.module.navigation.BusinessNavEntries
 import com.example.feature.business.module.navigation.businessRouteTopDestination
@@ -32,6 +35,9 @@ import com.example.feature.country.module.navigation.countryScreensList
 import com.example.feature.doordash.module.navigation.DoorDashNavEntries
 import com.example.feature.doordash.module.navigation.doordashRouteTopDestination
 import com.example.feature.doordash.module.navigation.doordashScreensList
+import com.example.feature.video.module.navigation.VideoNavEntries
+import com.example.feature.video.module.navigation.videoRouteTopDestination
+import com.example.feature.video.module.navigation.videoScreensList
 import com.example.myapplication.viewmodel.AppShellViewModel
 import com.example.feature.assistant.navigation.toAppDestination
 import com.example.feature.assistant.navigation.toNavKey
@@ -46,7 +52,8 @@ fun AppFeatureNavigation(
     val topDestinations = listOf<Pair<NavKey, BottomNavItem>>(
         countryRouteTopDestination(),
         doordashRouteTopDestination(),
-        businessRouteTopDestination()
+        businessRouteTopDestination(),
+        videoRouteTopDestination()
     ).toMap()
     val navigationState = rememberNavigationState(
         startRoute = CountryRoute.Countries,
@@ -54,17 +61,24 @@ fun AppFeatureNavigation(
         serializableConfig = getSerializersConfig(
             screens = countryScreensList() +
                     doordashScreensList() +
-                    businessScreensList()
+                    businessScreensList() +
+                    videoScreensList()
         )
     )
     val navigator = remember {
         Navigator(navigationState)
     }
+    // A screen (e.g. fullscreen video in landscape) can ask the shell to hide its chrome.
+    val immersiveMode = remember { ImmersiveModeState() }
 
     // The assistant asks the shell to change screens; the shell tells it which tab is showing.
     ObserveAsEvents(shellViewModel.navigationRequests) { request ->
         when (request) {
-            is NavigationRequest.To -> navigator.navigate(request.destination.toNavKey(), resetAtFront = request.popToRoot)
+            is NavigationRequest.To -> navigator.navigate(
+                request.destination.toNavKey(),
+                resetAtFront = request.popToRoot
+            )
+
             NavigationRequest.Back -> navigator.goBack()
         }
     }
@@ -72,41 +86,48 @@ fun AppFeatureNavigation(
         shellViewModel.onTabChanged(navigationState.topLevelRoute.toAppDestination())
     }
 
-    Scaffold(
-        modifier = modifier,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0), // Only the bottom bar is the shell's; each screen's own Scaffold/AppTopBar handles the status bar.
-        bottomBar = {
-            AppNavigationBar(
-                selectedKey = navigationState.topLevelRoute,
-                items = topDestinations,
-                onSelectKey = {
-                    navigator.navigate(it)
-                }
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)   // Tell nested insets users (screen Scaffolds, the assistant's imePadding) this space is taken,
-                                                                    // so they don't add it again.
-        ) {
-            NavDisplay(
-                modifier = Modifier.fillMaxSize(),
-                onBack = {
-                    navigator.goBack()
-                },
-                entries = navigationState.toEntries(
-                    entryProvider {
-                        CountryNavEntries(navigator = navigator)
-                        DoorDashNavEntries(navigator = navigator)
-                        BusinessNavEntries(navigator = navigator)
+    CompositionLocalProvider(LocalImmersiveMode provides immersiveMode) {
+        Scaffold(
+            modifier = modifier,
+            contentWindowInsets = WindowInsets(
+                0,
+                0,
+                0,
+                0
+            ), // Only the bottom bar is the shell's; each screen's own Scaffold/AppTopBar handles the status bar.
+            bottomBar = {
+                if (!immersiveMode.isImmersive) AppNavigationBar(
+                    selectedKey = navigationState.topLevelRoute,
+                    items = topDestinations,
+                    onSelectKey = {
+                        navigator.navigate(it)
                     }
                 )
-            )
-            // App-wide assistant: floats above every screen, just over the bottom navigation bar.
-            AssistantOverlay(modifier = Modifier.padding(16.dp))
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)   // Tell nested insets users (screen Scaffolds, the assistant's imePadding) this space is taken, so they don't add it again.
+            ) {
+                NavDisplay(
+                    modifier = Modifier.fillMaxSize(),
+                    onBack = {
+                        navigator.goBack()
+                    },
+                    entries = navigationState.toEntries(
+                        entryProvider {
+                            CountryNavEntries(navigator = navigator)
+                            DoorDashNavEntries(navigator = navigator)
+                            BusinessNavEntries(navigator = navigator)
+                            VideoNavEntries()
+                        }
+                    )
+                )
+                // App-wide assistant: floats above every screen, just over the bottom navigation bar.
+                if (!immersiveMode.isImmersive) AssistantOverlay(modifier = Modifier.padding(16.dp))
+            }
         }
     }
 }

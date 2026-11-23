@@ -22,6 +22,7 @@ class GlobalAssistantSkill @Inject constructor() : AssistantSkill {
             "countries" to AppDestination.COUNTRIES,
             "doordash" to AppDestination.DOORDASH,
             "business" to AppDestination.BUSINESS,
+            "videos" to AppDestination.VIDEO,
         )
 
         val destinationChoice = ParamType.Choice(
@@ -29,6 +30,9 @@ class GlobalAssistantSkill @Inject constructor() : AssistantSkill {
                 "countries" to setOf("country", "countries", "nation", "nations"),
                 "doordash" to setOf("doordash", "restaurant", "restaurants", "food", "delivery"),
                 "business" to setOf("business", "businesses", "yelp", "place", "places", "shop", "shops"),
+                // The lexicon maps clips, reels, shorts, feed... to "video"; listing them here would only add duplicate
+                // ranking documents.
+                "videos" to setOf("video", "videos"),
             )
         )
     }

@@ -1,5 +1,6 @@
 package com.example.feature.business.ui.viewmodel
 
+import com.example.feature.business.likedIdsNow
 import androidx.lifecycle.SavedStateHandle
 import com.example.domain.Kind
 import com.example.feature.business.FakeBusinessRemoteRepository
@@ -82,7 +83,7 @@ class BusinessDetailViewModelTest {
 
         viewModel.onAction(BusinessDetailAction.OnLikeClick)
         assertEquals(UIState.Success(businessDetail(id = "abc").toBusinessDetailUi(liked = true)), viewModel.uiState.value)
-        assertEquals(setOf("abc"), likedStore.businessLikedIds.value)
+        assertEquals(setOf("abc"), likedStore.likedIdsNow())
 
         viewModel.onAction(BusinessDetailAction.OnLikeClick)
         assertEquals(UIState.Success(businessDetail(id = "abc").toBusinessDetailUi(liked = false)), viewModel.uiState.value)

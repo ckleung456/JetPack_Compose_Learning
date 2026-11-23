@@ -30,6 +30,8 @@ dependencies {
     implementation(project(":feature-country-api"))
     implementation(project(":feature-doordash-api"))
     implementation(project(":feature-business-api"))
+    implementation(project(":feature-video"))
+    implementation(project(":feature-video-api"))
     implementation(project(":core:shared-lib"))
 
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)

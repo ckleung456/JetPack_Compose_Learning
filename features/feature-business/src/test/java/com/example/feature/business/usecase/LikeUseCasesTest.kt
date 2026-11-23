@@ -1,5 +1,6 @@
 package com.example.feature.business.usecase
 
+import com.example.feature.business.likedIdsNow
 import app.cash.turbine.test
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.business.MainDispatcherRule
@@ -36,7 +37,7 @@ class LikeUseCasesTest {
     fun `toggle updates the store`() = runTest {
         toggle("a").toList()
 
-        assertEquals(setOf("a"), store.businessLikedIds.value)
+        assertEquals(setOf("a"), store.likedIdsNow())
     }
 
     @Test

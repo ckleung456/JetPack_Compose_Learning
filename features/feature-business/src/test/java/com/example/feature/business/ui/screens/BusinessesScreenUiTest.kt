@@ -1,5 +1,6 @@
 package com.example.feature.business.ui.screens
 
+import com.example.feature.business.toggleLikedNow
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
 import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
@@ -150,7 +151,7 @@ class BusinessesScreenUiTest {
         setLikeScreen()
         likeButton("b1").assertIsOff()
 
-        localRepository.toggleBusinessLiked("b1") // what the detail screen's ToggleBusinessLikeUseCase does
+        localRepository.toggleLikedNow("b1") // what the detail screen's ToggleBusinessLikeUseCase does
         composeRule.waitForIdle()
 
         likeButton("b1").assertIsOn()

@@ -21,9 +21,10 @@ internal object SynonymLexicon {
     const val BUSINESS = "business"
     const val RESTAURANT = "restaurant"
     const val COUNTRY = "country"
+    const val VIDEO = "video"
 
     private val groups: Map<String, Set<String>> = mapOf(
-        OPEN to setOf("open", "show", "go", "goto", "navigate", "take", "launch", "switch", "display", "view", "visit", "bring", "see", "jump"),
+        OPEN to setOf("open", "show", "go", "goto", "navigate", "take", "launch", "switch", "display", "view", "visit", "bring", "see", "jump", "play", "watch"),
         SEARCH to setOf("search", "find", "look", "lookup", "seek", "locate", "hunt", "query"),
         FILTER to setOf("filter", "only", "narrow", "restrict"),
         LIKE to setOf("like", "likes", "favorite", "favourite", "favorites", "favourites", "fav", "love", "heart", "star", "save", "bookmark"),
@@ -37,6 +38,7 @@ internal object SynonymLexicon {
         BUSINESS to setOf("business", "businesses", "place", "places", "shop", "shops", "spot", "spots", "yelp", "venue", "venues", "store", "stores"),
         RESTAURANT to setOf("restaurant", "restaurants", "doordash", "eatery", "eateries", "food", "delivery", "diner"),
         COUNTRY to setOf("country", "countries", "nation", "nations"),
+        VIDEO to setOf("video", "videos", "clip", "clips", "reel", "reels", "shorts", "feed", "tiktok", "movie", "movies"),
     )
 
     private val canonicalBySurface: Map<String, String> =
@@ -61,7 +63,7 @@ internal object SynonymLexicon {
         "i want to" to null, "i need to" to null, "i wanna" to null, "i want" to null, "i need" to null,
         "can you" to null, "could you" to null, "would you" to null, "will you" to null,
         "what can you do" to HELP, "what do you do" to HELP, "how does this work" to HELP, "what can i say" to HELP,
-        "door dash" to "doordash", "look up" to "lookup",
+        "door dash" to "doordash", "look up" to "lookup", "auto play" to "autoplay", "auto playing" to "autoplay",
         "go back" to BACK, "previous screen" to BACK, "previous page" to BACK,
         "my current location" to CURRENT_LOCATION, "current location" to CURRENT_LOCATION,
         "my location" to CURRENT_LOCATION, "near me" to CURRENT_LOCATION, "around me" to CURRENT_LOCATION,

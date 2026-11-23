@@ -26,6 +26,7 @@ import com.example.feature.country.api.CountryQueries
 import com.example.feature.doordash.api.RestaurantQueries
 import com.example.feature.country.assistant.CountryAssistantSkill
 import com.example.feature.doordash.assistant.DoordashAssistantSkill
+import com.example.feature.video.assistant.VideoAssistantSkill
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +47,7 @@ import kotlin.time.Duration.Companion.seconds
 class AssistantAppFunctionsTest {
     private val bus = AssistantCommandBus()
     private val catalog = AssistantCatalog(
-        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill())
+        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill())
     )
     private val executor = AssistantActionExecutor(bus, catalog, AssistantArgumentValidator(), AssistantConfig(commandTimeout = 5.seconds))
     private val functions = AssistantAppFunctions(
@@ -92,6 +93,27 @@ class AssistantAppFunctionsTest {
         assertEquals("Opening Business.", functions.openFeature("Yelp"))
         assertEquals("Opening DoorDash.", functions.openFeature("restaurants"))
         expectFailure(AssistantOutcomeStatus.INVALID_ARGUMENT) { functions.openFeature("settings") }
+    }
+
+    @Test
+    fun `video functions open the feed with an optional autoplay choice`() = runTest(UnconfinedTestDispatcher()) {
+        val handled = mutableListOf<AssistantCommand>()
+        backgroundScope.feature(AppDestination.VIDEO, handled)
+
+        assertEquals("Opening Videos.", functions.openFeature("clips"))
+        functions.openVideos("")
+        functions.openVideos(" OFF ")
+        functions.setVideoAutoplay(enabled = true)
+        expectFailure(AssistantOutcomeStatus.INVALID_ARGUMENT) { functions.openVideos("sometimes") }
+
+        assertEquals(
+            listOf(
+                "open_video_feed" to emptyMap(),
+                "open_video_feed" to mapOf("autoplay" to "off"),
+                "set_video_autoplay" to mapOf("autoplay" to "on"),
+            ),
+            handled.map { it.functionId to it.args }
+        )
     }
 
     @Test

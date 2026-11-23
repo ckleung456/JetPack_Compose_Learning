@@ -42,7 +42,7 @@ abstract class BaseAssistantAppFunctionService : AppFunctionService() {
     /**
      * Opens a section of the app.
      *
-     * @param feature The section: "countries", "doordash" or "business" (synonyms like "restaurants" or "yelp" work).
+     * @param feature The section: "countries", "doordash", "business" or "videos" (synonyms like "restaurants", "yelp" or "clips" work).
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun openFeature(feature: String): AssistantFunctionResult = call { functions.openFeature(feature) }
@@ -133,6 +133,22 @@ abstract class BaseAssistantAppFunctionService : AppFunctionService() {
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun setRestaurantLiked(name: String, liked: Boolean): AssistantFunctionResult =
         call { functions.setRestaurantLiked(name, liked) }
+
+    /**
+     * Opens the short-video feed.
+     *
+     * @param autoplay "on" or "off" to also save whether videos start on their own; blank keeps the saved setting.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun openVideos(autoplay: String): AssistantFunctionResult = call { functions.openVideos(autoplay) }
+
+    /**
+     * Turns video autoplay on or off for the short-video feed.
+     *
+     * @param enabled Whether videos start on their own.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun setVideoAutoplay(enabled: Boolean): AssistantFunctionResult = call { functions.setVideoAutoplay(enabled) }
 
     /**
      * Reloads a section's list.

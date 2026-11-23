@@ -59,6 +59,7 @@ class AssistantEngine @Inject constructor(
             AssistantSuggestion.SendText(AssistantMessage.Resource(R.string.assistant_starter_search_countries)),
             AssistantSuggestion.SendText(AssistantMessage.Resource(R.string.assistant_starter_filter_beer)),
             AssistantSuggestion.SendText(AssistantMessage.Resource(R.string.assistant_starter_open_doordash)),
+            AssistantSuggestion.SendText(AssistantMessage.Resource(R.string.assistant_starter_open_videos)),
         )
 
         fun splitCompound(text: String): List<String> =

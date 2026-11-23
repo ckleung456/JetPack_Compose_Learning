@@ -4,6 +4,7 @@ import com.example.domain.assistant.AppDestination
 import com.example.domain.assistant.AppDestination.BUSINESS
 import com.example.domain.assistant.AppDestination.COUNTRIES
 import com.example.domain.assistant.AppDestination.DOORDASH
+import com.example.domain.assistant.AppDestination.VIDEO
 import com.example.feature.assistant.domain.AssistantCatalog
 import com.example.feature.assistant.domain.GlobalAssistantSkill
 import com.example.feature.assistant.nlu.FtsIntentResolver
@@ -15,6 +16,8 @@ import com.example.feature.country.api.CountryAssistantContract
 import com.example.feature.country.assistant.CountryAssistantSkill
 import com.example.feature.doordash.api.DoordashAssistantContract
 import com.example.feature.doordash.assistant.DoordashAssistantSkill
+import com.example.feature.video.api.VideoAssistantContract
+import com.example.feature.video.assistant.VideoAssistantSkill
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -26,7 +29,7 @@ import org.junit.Test
  */
 class AssistantGoldenTest {
     private val catalog = AssistantCatalog(
-        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill())
+        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill())
     )
     private val resolver = FtsIntentResolver(catalog, ResolverConfig())
 
@@ -44,6 +47,7 @@ class AssistantGoldenTest {
     private val c = CountryAssistantContract
     private val b = BusinessAssistantContract
     private val d = DoordashAssistantContract
+    private val v = VideoAssistantContract
 
     private val executeCases = listOf(
         // Opening sections: many verbs, synonyms, typos, from any screen
@@ -139,6 +143,20 @@ class AssistantGoldenTest {
         case("tell me about the country Japan", BUSINESS, c.OPEN, c.PARAM_NAME to "Japan"),
         case("open country Brazil", DOORDASH, c.OPEN, c.PARAM_NAME to "Brazil"),
         case("details for France", COUNTRIES, c.OPEN, c.PARAM_NAME to "France"),
+
+        // Videos: open the feed, optionally choosing autoplay (which is saved), or just set autoplay
+        case("open videos", COUNTRIES, g.OPEN_FEATURE, g.PARAM_DESTINATION to "videos"),
+        case("play videos", BUSINESS, g.OPEN_FEATURE, g.PARAM_DESTINATION to "videos"),
+        case("take me to the clips", null, g.OPEN_FEATURE, g.PARAM_DESTINATION to "videos"),
+        case("watch reels", DOORDASH, g.OPEN_FEATURE, g.PARAM_DESTINATION to "videos"),
+        case("open videos without autoplay", COUNTRIES, v.OPEN_FEED, v.PARAM_AUTOPLAY to "off"),
+        case("play videos with autoplay", BUSINESS, v.OPEN_FEED, v.PARAM_AUTOPLAY to "on"),
+        case("show me videos with auto play off", null, v.OPEN_FEED, v.PARAM_AUTOPLAY to "off"),
+        case("watch clips with no autoplay", DOORDASH, v.OPEN_FEED, v.PARAM_AUTOPLAY to "off"),
+        case("turn off autoplay", VIDEO, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "off"),
+        case("turn on video autoplay", COUNTRIES, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "on"),
+        case("disable autoplay", null, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "off"),
+        case("autoplay on", VIDEO, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "on"),
 
         // Held out: written after tuning, to check the resolver generalizes
         case("could you show me pizza places", BUSINESS, b.FILTER, b.PARAM_CATEGORY to "pizza"),

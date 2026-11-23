@@ -1,5 +1,7 @@
 package com.example.feature.business.ui.screens
 
+import com.example.feature.business.toggleLikedNow
+import com.example.feature.business.likedIdsNow
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -182,16 +184,16 @@ class BusinessDetailScreenUiTest {
 
         like.performClick()
         like.assertIsOn()
-        assertEquals(setOf("abc"), likedStore.businessLikedIds.value)
+        assertEquals(setOf("abc"), likedStore.likedIdsNow())
 
         like.performClick()
         like.assertIsOff()
-        assertEquals(emptySet<String>(), likedStore.businessLikedIds.value)
+        assertEquals(emptySet<String>(), likedStore.likedIdsNow())
     }
 
     @Test
     fun likeButton_showsLikeSavedEarlier() {
-        likedStore.toggleBusinessLiked("abc")
+        likedStore.toggleLikedNow("abc")
         setScreen()
         awaitDetail()
 

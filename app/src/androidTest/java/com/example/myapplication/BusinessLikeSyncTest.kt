@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 
 /**
  * End-to-end check that a business's like status stays in sync between the list and the detail screen
- * in the real app (real Hilt graph, Yelp backend and SharedPreferences).
+ * in the real app (real Hilt graph, Yelp backend and DataStore).
  *
  * The data comes from the live API, so the test uses whichever business is listed first, works with
  * its current like status (likes persist across runs), and restores that status at the end. It is skipped

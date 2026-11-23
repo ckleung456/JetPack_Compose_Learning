@@ -35,7 +35,7 @@ class BusinessQueriesImpl @Inject constructor(
             is UseCaseOutputWithStatus.Failed -> return Result.Error(output.error)
             is UseCaseOutputWithStatus.Progress -> error("unreachable")
         }
-        val liked = localRepository.businessLikedIds.value
+        val liked = localRepository.businessLikedIds.first()
         val needle = query.trim()
         val matches = loaded.summaries(category, liked)
             .filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) }

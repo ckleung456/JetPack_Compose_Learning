@@ -1,7 +1,7 @@
 package com.example.domain.assistant
 
 /** The top-level sections of the app the assistant can open. */
-enum class AppDestination { COUNTRIES, DOORDASH, BUSINESS }
+enum class AppDestination { COUNTRIES, DOORDASH, BUSINESS, VIDEO }
 
 /**
  * Describes one function the assistant can call: what it is called, which feature owns it, how people tend to ask

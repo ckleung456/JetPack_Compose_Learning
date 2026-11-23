@@ -15,6 +15,8 @@ dependencies {
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.lifecycle.runtime.compose)
 
+    implementation(libs.androidx.datastore.preferences)
+
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
 }

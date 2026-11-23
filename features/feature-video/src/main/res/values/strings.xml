@@ -1,0 +1,43 @@
+<resources>
+    <string name="title_videos">Videos</string>
+
+    <!-- Feed -->
+    <string name="video_loading">Loading videos…</string>
+    <string name="video_feed_error">Couldn\'t load videos.</string>
+    <string name="video_feed_empty">No videos yet.</string>
+    <string name="video_page_error">Couldn\'t load this video.</string>
+    <string name="video_play_error">This video couldn\'t play.</string>
+    <string name="video_retry">Retry</string>
+    <string name="video_offline">You\'re offline</string>
+    <string name="video_play">Play</string>
+    <string name="video_toggle_play">Play or pause</string>
+    <string name="video_settings_save_failed">Couldn\'t save the setting.</string>
+    <string name="video_settings_load_failed">Couldn\'t read your video settings. Using the defaults.</string>
+    <string name="video_load_more">Loading more videos…</string>
+    <string name="video_load_more_error">Couldn\'t load more videos.</string>
+    <string name="video_end_of_feed">You\'re all caught up.</string>
+
+    <!-- Controls and settings -->
+    <string name="video_autoplay">Autoplay</string>
+    <string name="video_settings">Video settings</string>
+    <string name="video_settings_autoplay">Autoplay videos</string>
+    <string name="video_settings_autoplay_description">Start each video as soon as you swipe to it.</string>
+    <string name="video_settings_engine">Playback engine</string>
+    <string name="video_engine_preload_title">Media3 PreloadManager (recommended)</string>
+    <string name="video_engine_preload_description">One player preloads the next 3 videos. Light on memory and decoders; the next video shows a thumbnail while you swipe.</string>
+    <string name="video_engine_pool_title">Player pool (3 players)</string>
+    <string name="video_engine_pool_description">Three players stay ready (previous, current, next) and show live frames while you swipe. Uses more memory and decoders.</string>
+    <string name="video_engine_chip_preload">PreloadManager</string>
+    <string name="video_engine_chip_pool">Player pool</string>
+
+    <!-- Assistant -->
+    <string name="assistant_fn_open_video_feed">Open videos</string>
+    <string name="assistant_fn_set_video_autoplay">Set video autoplay</string>
+    <string name="assistant_prompt_video_autoplay">Should videos autoplay: on or off?</string>
+    <string name="assistant_video_opened">Opened videos.</string>
+    <string name="assistant_video_opened_autoplay_on">Opened videos with autoplay on.</string>
+    <string name="assistant_video_opened_autoplay_off">Opened videos with autoplay off.</string>
+    <string name="assistant_video_autoplay_on">Video autoplay is on.</string>
+    <string name="assistant_video_autoplay_off">Video autoplay is off.</string>
+    <string name="assistant_video_settings_failed">Couldn\'t save the autoplay setting.</string>
+</resources>

@@ -1,5 +1,6 @@
 package com.example.feature.business.assistant
 
+import com.example.feature.business.likedIdsNow
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.example.domain.assistant.AppDestination
@@ -195,11 +196,11 @@ class BusinessesViewModelAssistantTest {
         subscribe(vm)
 
         send(s.SET_LIKED, s.PARAM_NAME to "golden boy", s.PARAM_LIKED to "true")
-        assertTrue("p2" in localRepository.businessLikedIds.value)
+        assertTrue("p2" in localRepository.likedIdsNow())
         send(s.SET_LIKED, s.PARAM_NAME to "golden boy", s.PARAM_LIKED to "true")
-        assertTrue("p2" in localRepository.businessLikedIds.value)
+        assertTrue("p2" in localRepository.likedIdsNow())
         send(s.SET_LIKED, s.PARAM_NAME to "golden boy", s.PARAM_LIKED to "false")
-        assertFalse("p2" in localRepository.businessLikedIds.value)
+        assertFalse("p2" in localRepository.likedIdsNow())
 
         assertEquals(
             listOf(R.string.assistant_business_liked, R.string.assistant_business_already_liked, R.string.assistant_business_unliked),
