@@ -126,7 +126,7 @@ API base URLs and API keys are injected as `BuildConfig` fields via the [Secrets
 Define them in a local, git-ignored `secrets.properties` (or `local.properties`) at the project root:
 
 ```properties
-COUNTRY_SERVER_ENDPOINT=https://your-country-api.example.com/
+COUNTRY_SERVER_ENDPOINT=https://gist.githubusercontent.com/ 
 DOORDASH_SERVER_ENDPOINT=https://your-doordash-api.example.com/
 YELP_SERVER_ENDPOINT=https://api.yelp.com/v3/
 YELP_API_TOKEN=your-yelp-fusion-api-key
