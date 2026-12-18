@@ -4,6 +4,7 @@ import com.example.push.PushProvider
 import com.example.push.PushMessageHandler
 import com.example.push.fcm.FcmPushProvider
 import com.example.push.hms.HmsPushProvider
+import com.example.push.jpush.JPushPushProvider
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -22,6 +23,10 @@ abstract class PushModule {
     @Binds
     @IntoSet
     abstract fun bindHms(impl: HmsPushProvider): PushProvider
+
+    @Binds
+    @IntoSet
+    abstract fun bindJPush(impl: JPushPushProvider): PushProvider
 
     /** Lets the app build when no feature handles pushes yet. */
     @Multibinds

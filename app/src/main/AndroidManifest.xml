@@ -29,6 +29,14 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+                Opens a chat room from a JPush notification (Xiaomi, OPPO, vivo, Honor, Meizu): the relay server sets
+                an intent URI with this action and the room id extra. OPPO's channel needs an explicit action here.
+            -->
+            <intent-filter>
+                <action android:name="${applicationId}.action.OPEN_CHAT_ROOM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- HMS Push Kit reads the app id from here; set HMS_APP_ID in local.properties. -->
         <meta-data

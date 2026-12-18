@@ -159,7 +159,13 @@ class FakeChatRepository : ChatRepository {
         deleted += roomId
         rooms.update { list -> list.filterNot { it.roomId == roomId } }
     }
-    override suspend fun onPushMessage(payload: ChatPushPayload): ChatMessage? = null
+    /** What storing a pushed message returns: the stored message, or null for a duplicate or a left room. */
+    var pushResult: (ChatPushPayload) -> ChatMessage? = { null }
+    val pushed = mutableListOf<ChatPushPayload>()
+    override suspend fun onPushMessage(payload: ChatPushPayload): ChatMessage? {
+        pushed += payload
+        return pushResult(payload)
+    }
 }
 
 fun room(id: String, unread: Int = 0, preview: String? = null, activityAt: Long = 0) =

@@ -6,8 +6,12 @@ export interface PushSender {
   send(devices: Device[], message: MsgFrame): Promise<string[]>;
 }
 
-/** The data payload; the app's ChatPushPayload reads the same keys. All values are strings for FCM and HMS. */
-export function pushData(m: MsgFrame): Record<string, string> {
+/**
+ * The data payload; the app's ChatPushPayload reads the same keys. All values are strings for FCM and HMS.
+ * Push payloads are limited to about 4KB, so the text is cut to [maxText] characters; the full text arrives with the
+ * next sync anyway.
+ */
+export function pushData(m: MsgFrame, maxText = 1000): Record<string, string> {
   return {
     type: "chat_msg",
     id: m.id,
@@ -15,10 +19,13 @@ export function pushData(m: MsgFrame): Record<string, string> {
     roomName: m.roomName,
     senderId: m.senderId,
     senderName: m.senderName,
-    // Push payloads are limited to ~4KB; the full text arrives with the next sync anyway.
-    text: m.text.length > 1000 ? m.text.slice(0, 1000) + "…" : m.text,
+    text: truncate(m.text, maxText),
     sentAt: String(m.sentAt),
   };
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? text.slice(0, max) + "…" : text;
 }
 
 /** Firebase Cloud Messaging through firebase-admin. Credentials come from GOOGLE_APPLICATION_CREDENTIALS. */
@@ -101,6 +108,97 @@ export class HmsSender implements PushSender {
     if (body.code !== "80000000") console.warn(`HMS push failed: ${res.status} ${body.code} ${body.msg}`);
     return [];
   }
+}
+
+export interface JPushOptions {
+  appKey: string;
+  masterSecret: string;
+  /** The Android app's package (applicationId), for the intent that opens the room when the notification is tapped. */
+  androidPackage: string;
+  /** Notification channel ids registered in the Xiaomi / OPPO consoles for private (IM) messages, if any. */
+  xiaomiChannelId?: string;
+  oppoChannelId?: string;
+  /** For tests. */
+  fetch?: typeof fetch;
+}
+
+/** The app's ChatDeepLink.EXTRA_ROOM_ID; MainActivity opens this room. */
+const EXTRA_ROOM_ID = "com.example.feature.chat.EXTRA_ROOM_ID";
+/** JPush: "no push target matches", e.g. a registration id that isn't (or is no longer) registered for this AppKey. */
+const JPUSH_NO_TARGET = 1011;
+/** Kept small: a JPush Android notification plus its extras must fit in 4000 bytes, and CJK text is 3 bytes a char. */
+const JPUSH_MAX_TEXT = 300;
+
+/**
+ * JPush REST API (v3), for Xiaomi, OPPO, vivo, Honor and Meizu phones in mainland China, which have neither Google Play
+ * services nor HMS. JPush delivers through each brand's own push channel, which only carries *notifications* while the
+ * app is closed, so this sends a notification (title = room, text = "sender: message") with the chat payload in its
+ * extras. Tapping it opens MainActivity on the room through an explicit intent URI. If the app is running, JPush hands
+ * the extras to the app, which stores the message without notifying twice.
+ */
+export class JPushSender implements PushSender {
+  private readonly auth: string;
+  private readonly fetch: typeof fetch;
+
+  constructor(private readonly options: JPushOptions) {
+    this.auth = "Basic " + Buffer.from(`${options.appKey}:${options.masterSecret}`).toString("base64");
+    this.fetch = options.fetch ?? fetch;
+  }
+
+  /** One request per device, so a "no such target" error can be traced back to the token that caused it. */
+  async send(devices: Device[], message: MsgFrame): Promise<string[]> {
+    const results = await Promise.all(devices.map((d) => this.sendOne(d.token, message)));
+    return devices.filter((_, i) => results[i] === "invalid").map((d) => d.token);
+  }
+
+  /** The request body for one registration id. Exposed for tests. */
+  body(registrationId: string, m: MsgFrame): object {
+    const { androidPackage, xiaomiChannelId, oppoChannelId } = this.options;
+    const thirdPartyChannel: Record<string, object> = {
+      // vivo: 1 = a system/private message (0 would be marketing, with a low daily quota).
+      vivo: { classification: 1 },
+    };
+    if (xiaomiChannelId) thirdPartyChannel.xiaomi = { channel_id: xiaomiChannelId };
+    if (oppoChannelId) thirdPartyChannel.oppo = { channel_id: oppoChannelId };
+    return {
+      platform: "android",
+      audience: { registration_id: [registrationId] },
+      notification: {
+        android: {
+          title: m.roomName,
+          alert: truncate(`${m.senderName}: ${m.text}`, 100),
+          extras: pushData(m, JPUSH_MAX_TEXT),
+          intent: { url: openRoomIntent(androidPackage, m.roomId) },
+        },
+      },
+      options: { time_to_live: 86_400, third_party_channel: thirdPartyChannel },
+    };
+  }
+
+  private async sendOne(registrationId: string, m: MsgFrame): Promise<"sent" | "invalid" | "failed"> {
+    const res = await this.fetch("https://api.jpush.cn/v3/push", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: this.auth },
+      body: JSON.stringify(this.body(registrationId, m)),
+    });
+    if (res.ok) return "sent";
+    const body = (await res.json().catch(() => ({}))) as { error?: { code?: number; message?: string } };
+    if (body.error?.code === JPUSH_NO_TARGET) return "invalid";
+    console.warn(`JPush push failed: ${res.status} ${body.error?.code} ${body.error?.message}`);
+    return "failed";
+  }
+}
+
+/**
+ * An Android intent URI (Intent.parseUri) that opens the app's MainActivity on a room. The action matches an intent
+ * filter in the app's manifest (OPPO's channel requires one); NEW_TASK | CLEAR_TOP reuses the running activity.
+ */
+export function openRoomIntent(androidPackage: string, roomId: string): string {
+  return (
+    `intent:#Intent;action=${androidPackage}.action.OPEN_CHAT_ROOM;` +
+    `component=${androidPackage}/${androidPackage}.MainActivity;launchFlags=0x14000000;` +
+    `S.${EXTRA_ROOM_ID}=${encodeURIComponent(roomId)};end`
+  );
 }
 
 /** Routes each device to the sender for its provider. A provider without credentials is skipped. */

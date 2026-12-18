@@ -3,6 +3,10 @@
  * Every frame is a JSON object with a "type". Version 1. Unknown types are ignored by both sides.
  */
 
+/** Push channels a device can register: FCM (Google), HMS (Huawei), JPush (Xiaomi/OPPO/vivo/Honor/Meizu in China). */
+export const PUSH_PROVIDERS = ["fcm", "hms", "jpush"] as const;
+export type PushProviderName = (typeof PUSH_PROVIDERS)[number];
+
 export interface RoomDto {
   roomId: string;
   roomName: string;
@@ -113,7 +117,7 @@ export function parseClientFrame(text: string): ClientFrame | null {
         ? f
         : null;
     case "register_push":
-      return (f.provider === "fcm" || f.provider === "hms") && isString(f.token, 4096) ? f : null;
+      return PUSH_PROVIDERS.includes(f.provider) && isString(f.token, 4096) ? f : null;
     default:
       return null;
   }

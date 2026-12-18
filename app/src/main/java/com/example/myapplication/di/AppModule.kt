@@ -39,6 +39,7 @@ object AppModule {
         firebaseProjectId = BuildConfig.FIREBASE_PROJECT_ID,
         firebaseSenderId = BuildConfig.FIREBASE_SENDER_ID,
         hmsAppId = BuildConfig.HMS_APP_ID,
+        jpushAppKey = BuildConfig.JPUSH_APPKEY,
     )
 
     @Provides

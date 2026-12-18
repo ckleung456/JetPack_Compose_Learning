@@ -2,8 +2,6 @@ package com.example.feature.chat.model.domain.chats
 
 import androidx.compose.runtime.Immutable
 import com.example.feature.chat.model.domain.ChatRoomUi
-import com.example.feature.chat.ui.rooms.ChatRoomsDialog
-import com.example.feature.chat.ui.rooms.RoomSearchState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 

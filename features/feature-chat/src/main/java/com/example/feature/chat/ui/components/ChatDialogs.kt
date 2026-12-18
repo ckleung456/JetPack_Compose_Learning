@@ -17,7 +17,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import com.example.feature.chat.R
-import com.example.feature.chat.ui.rooms.ChatRoomsDialog
+import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
 
 /** The rooms screen's dialogs. Stateless: everything comes from [dialog]. */
 @Composable

@@ -1,3 +1,5 @@
+import com.example.myapplication.buildlogic.JPUSH_ROBOLECTRIC_JVM_ARGS
+import com.example.myapplication.buildlogic.jpushManifestPlaceholders
 import java.util.Properties
 
 plugins {
@@ -8,7 +10,10 @@ plugins {
 }
 
 /** Optional push credentials from local.properties; blank when not set, which turns that push channel off. */
-val pushKeys = listOf("FIREBASE_APPLICATION_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "HMS_APP_ID")
+val pushKeys = listOf(
+    "FIREBASE_APPLICATION_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "HMS_APP_ID", "JPUSH_APPKEY",
+)
+
 val localProperties = Properties().apply {
     // Through providers, so the configuration cache notices edits to the file.
     providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
@@ -24,8 +29,11 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        //noinspection WrongGradleMethod
         pushKeys.forEach { key -> buildConfigField("String", key, "\"${localProperty(key)}\"") }
         manifestPlaceholders["HMS_APP_ID"] = localProperty("HMS_APP_ID")
+        // JPush and the Xiaomi/OPPO/vivo/Honor/Meizu push keys, entered exactly as their consoles show them.
+        manifestPlaceholders += jpushManifestPlaceholders(::localProperty)
     }
 
     // Push credentials for PushConfig.
@@ -39,6 +47,9 @@ ksp {
     // Exported schemas give Room a history to write and test Migrations against.
     arg("room.schemaLocation", "$projectDir/schemas")
 }
+
+// Robolectric loads JPush's receivers from the merged manifest; see JPUSH_ROBOLECTRIC_JVM_ARGS.
+tasks.withType<Test>().configureEach { jvmArgs(JPUSH_ROBOLECTRIC_JVM_ARGS) }
 
 dependencies {
     implementation(project(":core:location"))

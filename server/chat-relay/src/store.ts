@@ -1,9 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { LIMITS, type MsgFrame, type RoomDto } from "./protocol.js";
+import { LIMITS, type MsgFrame, type PushProviderName, type RoomDto } from "./protocol.js";
 
 export interface Device {
   userId: string;
-  provider: "fcm" | "hms";
+  provider: PushProviderName;
   token: string;
 }
 

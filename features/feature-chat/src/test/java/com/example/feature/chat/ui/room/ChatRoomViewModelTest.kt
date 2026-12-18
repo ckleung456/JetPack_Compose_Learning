@@ -7,6 +7,8 @@ import com.example.feature.chat.FakeChatRepository
 import com.example.feature.chat.MainDispatcherRule
 import com.example.feature.chat.message
 import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
+import com.example.feature.chat.model.domain.chatroom.ChatRoomEvent
 import com.example.feature.chat.room
 import com.example.feature.chat.usecase.MarkRoomReadUseCase
 import com.example.feature.chat.usecase.ObserveConnectionUseCase

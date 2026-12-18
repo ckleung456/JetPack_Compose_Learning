@@ -9,9 +9,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.feature.chat.model.domain.MessageStatus
-import com.example.feature.chat.ui.components.ChatTestTags
 import com.example.feature.chat.model.domain.ChatMessageUi
+import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
+import com.example.feature.chat.model.domain.chatroom.ChatRoomState
+import com.example.feature.chat.ui.components.ChatTestTags
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

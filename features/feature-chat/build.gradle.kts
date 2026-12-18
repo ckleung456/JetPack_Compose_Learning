@@ -1,3 +1,6 @@
+import com.example.myapplication.buildlogic.JPUSH_ROBOLECTRIC_JVM_ARGS
+import com.example.myapplication.buildlogic.jpushManifestPlaceholders
+
 plugins {
     alias(libs.plugins.myapp.android.feature)
     alias(libs.plugins.myapp.android.room)
@@ -5,12 +8,18 @@ plugins {
 
 android {
     namespace = "com.example.feature.chat"
+
+    // Blank JPush keys, so the unit-test manifest (which merges :core:push) builds; the app sets the real ones.
+    defaultConfig.manifestPlaceholders += jpushManifestPlaceholders()
 }
 
 secrets {
     // CHAT_RELAY_WS_URL falls back to the placeholder here when local.properties doesn't set it.
     defaultPropertiesFileName = "local.defaults.properties"
 }
+
+// Robolectric loads JPush's receivers from the merged manifest; see JPUSH_ROBOLECTRIC_JVM_ARGS.
+tasks.withType<Test>().configureEach { jvmArgs(JPUSH_ROBOLECTRIC_JVM_ARGS) }
 
 dependencies {
     implementation(project(":feature-chat-api"))

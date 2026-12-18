@@ -47,6 +47,9 @@ lifecycleProcess = "2.10.0"
 firebaseBom = "34.0.0"
 playServicesBase = "18.5.0"
 hmsPush = "6.12.0.300"
+# JPush and its vendor plugins must share one version.
+jpush = "6.3.1"
+jcore = "5.6.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -108,6 +111,13 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 play-services-base = { group = "com.google.android.gms", name = "play-services-base", version.ref = "playServicesBase" }
 hms-push = { group = "com.huawei.hms", name = "push", version.ref = "hmsPush" }
+jpush = { group = "cn.jiguang.sdk", name = "jpush", version.ref = "jpush" }
+jpush-jcore = { group = "cn.jiguang.sdk", name = "jcore", version.ref = "jcore" }
+jpush-plugin-xiaomi = { group = "cn.jiguang.sdk.plugin", name = "xiaomi", version.ref = "jpush" }
+jpush-plugin-oppo = { group = "cn.jiguang.sdk.plugin", name = "oppo", version.ref = "jpush" }
+jpush-plugin-vivo = { group = "cn.jiguang.sdk.plugin", name = "vivo", version.ref = "jpush" }
+jpush-plugin-honor = { group = "cn.jiguang.sdk.plugin", name = "honor", version.ref = "jpush" }
+jpush-plugin-meizu = { group = "cn.jiguang.sdk.plugin", name = "meizu", version.ref = "jpush" }
 
 # Gradle plugins, used by the convention plugins in build-logic
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }

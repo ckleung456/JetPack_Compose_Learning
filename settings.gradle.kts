@@ -21,6 +21,10 @@ dependencyResolutionManagement {
         maven("https://developer.huawei.com/repo/") {
             content { includeGroupByRegex("com\\.huawei.*") }
         }
+        // Honor Push, pulled in by JPush's Honor vendor plugin.
+        maven("https://developer.hihonor.com/repo") {
+            content { includeGroupByRegex("com\\.hihonor.*") }
+        }
     }
 }
 

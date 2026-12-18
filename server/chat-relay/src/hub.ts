@@ -1,4 +1,4 @@
-import { LIMITS, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type ServerFrame } from "./protocol.js";
+import { LIMITS, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
 import type { PushSender } from "./push.js";
 import type { Store } from "./store.js";
 
@@ -92,7 +92,7 @@ export class Hub {
         }
         return;
       case "register_push":
-        this.store.upsertDevice({ userId, provider: frame.provider as "fcm" | "hms", token: frame.token }, this.now());
+        this.store.upsertDevice({ userId, provider: frame.provider as PushProviderName, token: frame.token }, this.now());
         return;
       case "send":
         await this.onSend(conn, userId, frame);

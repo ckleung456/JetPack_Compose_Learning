@@ -3,7 +3,7 @@ import { Hub, type Connection } from "../src/hub.js";
 import type { MsgFrame, ServerFrame } from "../src/protocol.js";
 import { parseClientFrame } from "../src/protocol.js";
 import type { PushSender } from "../src/push.js";
-import { pushData } from "../src/push.js";
+import { JPushSender, openRoomIntent, pushData } from "../src/push.js";
 import { Store, type Device } from "../src/store.js";
 
 class FakeConn implements Connection {
@@ -164,5 +164,101 @@ describe("pushData", () => {
   it("uses string values the app's ChatPushPayload understands", () => {
     const data = pushData({ type: "msg", id: "m1", roomId: "hiking", roomName: "Hiking", senderId: "a", senderName: "A", text: "hi", sentAt: 7 });
     expect(data).toEqual({ type: "chat_msg", id: "m1", roomId: "hiking", roomName: "Hiking", senderId: "a", senderName: "A", text: "hi", sentAt: "7" });
+  });
+});
+
+describe("JPushSender", () => {
+  const message = {
+    type: "msg" as const,
+    id: "m1",
+    roomId: "hiking club",
+    roomName: "Hiking Club",
+    senderId: "alex",
+    senderName: "Alex",
+    text: "Saturday?",
+    sentAt: 7,
+  };
+
+  function sender(responses: Record<string, { status: number; body: object }>) {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      const rid = JSON.parse(init.body as string).audience.registration_id[0];
+      const r = responses[rid] ?? { status: 200, body: { sendno: "0", msg_id: "1" } };
+      return new Response(JSON.stringify(r.body), { status: r.status });
+    }) as unknown as typeof fetch;
+    const s = new JPushSender({ appKey: "key", masterSecret: "secret", androidPackage: "com.example.app", fetch: fakeFetch });
+    return { s, requests };
+  }
+
+  it("sends one notification per registration id with basic auth and the chat payload in extras", async () => {
+    const { s, requests } = sender({});
+    await s.send(
+      [
+        { userId: "a", provider: "jpush", token: "rid-1" },
+        { userId: "b", provider: "jpush", token: "rid-2" },
+      ],
+      message
+    );
+
+    expect(requests.map((r) => r.url)).toEqual(["https://api.jpush.cn/v3/push", "https://api.jpush.cn/v3/push"]);
+    const headers = requests[0].init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Basic " + Buffer.from("key:secret").toString("base64"));
+    const body = JSON.parse(requests[0].init.body as string);
+    expect(body.audience).toEqual({ registration_id: ["rid-1"] });
+    expect(body.notification.android.title).toBe("Hiking Club");
+    expect(body.notification.android.alert).toBe("Alex: Saturday?");
+    expect(body.notification.android.extras).toEqual(pushData(message));
+    expect(body.options.third_party_channel.vivo).toEqual({ classification: 1 });
+  });
+
+  it("opens the room through an explicit intent with the encoded room id", () => {
+    expect(openRoomIntent("com.example.app", "hiking club")).toBe(
+      "intent:#Intent;action=com.example.app.action.OPEN_CHAT_ROOM;" +
+        "component=com.example.app/com.example.app.MainActivity;launchFlags=0x14000000;" +
+        "S.com.example.feature.chat.EXTRA_ROOM_ID=hiking%20club;end"
+    );
+  });
+
+  it("cuts long text so the payload stays under JPush's size limit", () => {
+    const { s } = sender({});
+    const body = s.body("rid", { ...message, text: "长".repeat(2000) }) as any;
+    expect(body.notification.android.alert.length).toBeLessThanOrEqual(101);
+    expect(Buffer.byteLength(JSON.stringify(body.notification))).toBeLessThan(4000);
+  });
+
+  it("adds the Xiaomi and OPPO channel ids only when configured", () => {
+    const plain = new JPushSender({ appKey: "k", masterSecret: "s", androidPackage: "p" }).body("rid", message) as any;
+    expect(Object.keys(plain.options.third_party_channel)).toEqual(["vivo"]);
+    const withIds = new JPushSender({
+      appKey: "k", masterSecret: "s", androidPackage: "p", xiaomiChannelId: "mi-im", oppoChannelId: "op-im",
+    }).body("rid", message) as any;
+    expect(withIds.options.third_party_channel.xiaomi).toEqual({ channel_id: "mi-im" });
+    expect(withIds.options.third_party_channel.oppo).toEqual({ channel_id: "op-im" });
+  });
+
+  it("reports registration ids JPush has no target for, and not other failures", async () => {
+    const { s } = sender({
+      gone: { status: 400, body: { error: { code: 1011, message: "cannot find user by this audience" } } },
+      busy: { status: 429, body: { error: { code: 2002, message: "Rate limit exceeded" } } },
+    });
+    const invalid = await s.send(
+      [
+        { userId: "a", provider: "jpush", token: "gone" },
+        { userId: "b", provider: "jpush", token: "busy" },
+        { userId: "c", provider: "jpush", token: "fine" },
+      ],
+      message
+    );
+    expect(invalid).toEqual(["gone"]);
+  });
+});
+
+describe("register_push", () => {
+  it("accepts fcm, hms and jpush, and rejects anything else", () => {
+    for (const provider of ["fcm", "hms", "jpush"]) {
+      expect(parseClientFrame(JSON.stringify({ type: "register_push", provider, token: "t" }))).not.toBeNull();
+    }
+    expect(parseClientFrame(JSON.stringify({ type: "register_push", provider: "apns", token: "t" }))).toBeNull();
   });
 });

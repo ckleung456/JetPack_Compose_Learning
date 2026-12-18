@@ -5,7 +5,7 @@ The server behind the app's chat (`features/feature-chat`). It:
 - runs the WebSocket the app connects to while it's in the foreground (`/ws`);
 - keeps rooms, members and the last 500 messages per room in SQLite, so apps catch up after being offline and
   room search / "name already taken" are answered authoritatively;
-- sends a data-only push (FCM, or HMS Push Kit for Huawei phones without Google Play services) to members who have
+- sends a push (FCM, HMS Push Kit for Huawei phones without Google Play services, or JPush for Xiaomi/OPPO/vivo/Honor/Meizu phones in mainland China) to members who have
   no open connection, i.e. whose app is in the background or closed.
 
 The wire protocol is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`.
@@ -45,8 +45,9 @@ timeout above the app's 20 s ping interval.
 
 **Mainland China:** FCM is not reachable from devices in mainland China; those Huawei phones use HMS Push Kit, which
 this server calls. The app's WebSocket must also be reachable from China, so host the server where it is (for example
-Hong Kong, or a mainland region with an ICP filing). Other Chinese OEMs (Xiaomi, OPPO, vivo) need a push aggregator
-such as JPush or Getui, which isn't integrated yet; on those phones the chat catches up when the app is opened.
+Hong Kong, or a mainland region with an ICP filing). Other Chinese brands (Xiaomi, OPPO, vivo, Honor, Meizu) are reached
+through JPush, which routes each push through that brand's own channel; see
+[Push in mainland China](../../docs/features/chat.md#push-in-mainland-china-jpush).
 
 ## Push credentials
 
@@ -54,6 +55,9 @@ such as JPush or Getui, which isn't integrated yet; on those phones the chat cat
 |---|---|
 | `GOOGLE_APPLICATION_CREDENTIALS` | Firebase console → Project settings → Service accounts → generate a private key (JSON file path) |
 | `HMS_APP_ID`, `HMS_CLIENT_SECRET` | AppGallery Connect → Project settings → App information (OAuth 2.0 client) |
+| `JPUSH_APP_KEY`, `JPUSH_MASTER_SECRET` | JPush console → the app → Settings. Vendor keys are entered in the JPush console, not here |
+| `ANDROID_PACKAGE` | The app's applicationId (default `com.example.myapplication`), for the notification's open-room intent |
+| `JPUSH_XIAOMI_CHANNEL_ID`, `JPUSH_OPPO_CHANNEL_ID` | Optional: IM/private-message channel ids approved in the Xiaomi / OPPO consoles |
 
 ## Limitations
 

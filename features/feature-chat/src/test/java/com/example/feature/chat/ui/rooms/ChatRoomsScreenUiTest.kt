@@ -8,8 +8,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.feature.chat.ui.components.ChatTestTags
 import com.example.feature.chat.model.domain.ChatRoomUi
+import com.example.feature.chat.model.domain.chats.ChatRoomsAction
+import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
+import com.example.feature.chat.model.domain.chats.ChatRoomsState
+import com.example.feature.chat.ui.components.ChatTestTags
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule

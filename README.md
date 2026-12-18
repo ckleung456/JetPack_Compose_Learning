@@ -1,6 +1,6 @@
 # My Application
 
-A native Android app built with Jetpack Compose, showcasing a multi-module architecture with four independent features: a **Country browser**, a **DoorDash-style restaurant list**, a **Yelp-backed "Pizza & Beer" business search** with device-location support and likes, and a **TikTok-style vertical video feed** built on ExoPlayer (Media3) with paging, preloading and two switchable playback engines. An app-wide **chat** (a floating button with an unread badge) lets people create, search for and join rooms by name and message each other in real time, with FCM / Huawei HMS push while the app is in the background. It runs on a small WebSocket relay server in `server/chat-relay`. An app-wide **in-app assistant** (a second floating button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**. It's structured as a playground for modern Android patterns — Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, OkHttp WebSockets, FCM/HMS push, Play Services location, and a layered set of shared core modules.
+A native Android app built with Jetpack Compose, showcasing a multi-module architecture with four independent features: a **Country browser**, a **DoorDash-style restaurant list**, a **Yelp-backed "Pizza & Beer" business search** with device-location support and likes, and a **TikTok-style vertical video feed** built on ExoPlayer (Media3) with paging, preloading and two switchable playback engines. An app-wide **chat** (a floating button with an unread badge) lets people create, search for and join rooms by name and message each other in real time, with push while the app is in the background: FCM, Huawei HMS, and JPush for Xiaomi, OPPO, vivo, Honor and Meizu phones in mainland China. It runs on a small WebSocket relay server in `server/chat-relay`. An app-wide **in-app assistant** (a second floating button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**. It's structured as a playground for modern Android patterns — Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, OkHttp WebSockets, FCM/HMS push, Play Services location, and a layered set of shared core modules.
 
 ## Documentation
 
@@ -86,7 +86,7 @@ MyApplication/
 │   ├── domain/              # Pure contracts: Result/EmptyResult, DataError/Kind, UseCaseOutputWithStatus, LocationAddressProvider, assistant contracts
 │   ├── network/             # Retrofit FlowErrorHandlingCallAdapterFactory + typed RetrofitException, NetworkMonitor (connectivity)
 │   ├── presentation/        # Compose components, UIState, error mapping, location permission requester, Navigation 3 plumbing, immersive/fullscreen effects
-│   ├── push/                # Push channels: FCM or HMS Push Kit picked per device, messaging services, PushMessageHandler multibinding
+│   ├── push/                # Push channels: FCM, HMS Push Kit or JPush (Chinese phone brands) picked per device, PushMessageHandler multibinding
 │   ├── shared-lib/          # FlowUseCase, ObserveAsEvents, location permission helpers, utilities, AssistantCommandBus, text matching, SharedPreferences/DataStore providers
 │   └── location/            # FusedLocationAddressProvider (Play Services + Geocoder) and its Hilt LocationModule
 └── features/
@@ -102,7 +102,7 @@ MyApplication/
     ├── feature-business-api/# Business contract: BusinessRoute, typed BusinessRequest, BusinessQueries + BusinessSummary
     └── feature-video-api/   # Video contract: VideoRoute, typed VideoRequest (open feed, set autoplay), VideoAutoplayChoice
 server/
-└── chat-relay/              # Node/TypeScript WebSocket relay for the chat: rooms, history (SQLite), FCM/HMS push
+└── chat-relay/              # Node/TypeScript WebSocket relay for the chat: rooms, history (SQLite), FCM/HMS/JPush push
 ```
 
 Features never depend on each other: they share contracts through their `-api` modules, and the build enforces the module rules. See [docs/architecture.md](docs/architecture.md) for the rules, the Gradle setup and the core modules.
@@ -115,7 +115,7 @@ Features never depend on each other: they share contracts through their `-api` m
 | DoorDash | Nearby restaurants with likes saved in Room, and a detail screen | [docs/features/doordash.md](docs/features/doordash.md) |
 | Business | Yelp pizza and beer places near an address or the device location, with filters, search, likes (DataStore) kept in sync between list and detail | [docs/features/business.md](docs/features/business.md) |
 | Videos | TikTok-style vertical feed on ExoPlayer: paging with a load-more page, preloading with two switchable engines (Media3 PreloadManager or a 3-player pool), shared disk cache, saved autoplay setting, fullscreen in landscape | [docs/features/videos.md](docs/features/videos.md) |
-| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, and FCM/HMS push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
+| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, and FCM/HMS/JPush push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
 | Assistant | On-device chat that understands free-form requests and drives every feature; the same functions are exposed to system agents as AppFunctions | [docs/features/assistant.md](docs/features/assistant.md) |
 
 ## Architecture
@@ -128,7 +128,7 @@ Features never depend on each other: they share contracts through their `-api` m
 - **Location**: Play Services Fused Location Provider + `Geocoder` (`core:location`). Runtime permission is requested with `rememberLocationPermissionRequester` (`core:presentation`).
 - **Persistence**: Room (`MyAppDatabase` in `app`, feature-owned DAOs like `LikedDao` and `ChatDao`) for local state such as liked restaurants and chat rooms/messages. Schemas are exported, and schema changes ship with written migrations (`MIGRATION_2_3` added the chat tables). Liked businesses are a small id set in Jetpack DataStore (the app's `DataStore<Preferences>` from `PreferenceModule` in `core:shared-lib`) through `BusinessLocalRepository`. Video settings live in the video feature's own DataStore file.
 - **Video**: Media3 ExoPlayer with HLS, `DefaultPreloadManager` or a pool of players, a `SimpleCache` disk cache, and the `media3-ui-compose` `ContentFrame` surface (a `TextureView`, so it moves correctly inside the pager). Paging 3 feeds the `VerticalPager`.
-- **Push**: `core:push` picks FCM when Google Play services are available, otherwise Huawei HMS Push Kit (mainland China / Huawei phones), otherwise none. Pushes are data-only and reach features through a Hilt `Set<PushMessageHandler>`.
+- **Push**: `core:push` picks a channel per device: FCM when Google Play services are available, otherwise Huawei HMS Push Kit on Huawei phones, otherwise JPush, which routes through Xiaomi, OPPO, vivo, Honor and Meizu's own push channels in mainland China. Without any of these there is no push. Pushes reach features through a Hilt `Set<PushMessageHandler>`.
 - **Async**: Kotlin Coroutines/Flow throughout; `FlowUseCase` standardizes the loading/success/error lifecycle for every use case.
 - **UI**: Jetpack Compose + Material 3, `kotlinx.collections.immutable` for stable list state, Coil for image loading.
 
@@ -144,6 +144,7 @@ API base URLs and API keys are injected as `BuildConfig` fields via the [Secrets
 | `YELP_API_TOKEN` | `feature-business` (`AuthInterceptor`) |
 | `CHAT_RELAY_WS_URL` | `feature-chat`: the relay server's WebSocket URL. It defaults to `ws://10.0.2.2:8080/ws` (a local server, seen from the emulator) in the committed `local.defaults.properties` |
 | `FIREBASE_APPLICATION_ID`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_SENDER_ID`, `HMS_APP_ID` | `app` → `core:push`. Optional: read from `local.properties` only, and when they are left out the app builds without push. See [Chat push setup](docs/features/chat.md#push-setup-optional) |
+| `JPUSH_APPKEY`, `JPUSH_CHANNEL`, `XIAOMI_APPID`, `XIAOMI_APPKEY`, `OPPO_APPKEY`, `OPPO_APPID`, `OPPO_APPSECRET`, `VIVO_APPKEY`, `VIVO_APPID`, `HONOR_APPID`, `MEIZU_APPKEY`, `MEIZU_APPID` | `app` → `core:push` (JPush and its vendor channels for mainland China). Optional, from `local.properties` only. See [Push in mainland China](docs/features/chat.md#push-in-mainland-china-jpush) |
 
 Define them in a local, git-ignored `secrets.properties` (or `local.properties`) at the project root:
 
@@ -174,7 +175,7 @@ The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:netw
 | Video | Media3 (ExoPlayer, HLS, datasource, database, ui-compose) | 1.11.1 |
 | Paging | Paging 3 (runtime, compose, testing) | 3.5.3 |
 | Networking | Retrofit / OkHttp (incl. WebSocket) | 3.0.0 / 4.12.0 |
-| Push | Firebase Cloud Messaging (BOM) / HMS Push Kit | 34.0.0 / 6.12.0.300 |
+| Push | Firebase Cloud Messaging (BOM) / HMS Push Kit / JPush (+ Xiaomi, OPPO, vivo, Honor, Meizu plugins) | 34.0.0 / 6.12.0.300 / 6.3.1 |
 | Images | Coil | 3.4.0 |
 | Async | Kotlin Coroutines (+ Play Services) | 1.11.0 |
 | Location | Play Services Location | 21.4.0 |

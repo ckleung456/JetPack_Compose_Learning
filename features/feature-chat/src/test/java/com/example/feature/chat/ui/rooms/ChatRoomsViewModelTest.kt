@@ -9,6 +9,9 @@ import com.example.feature.chat.FakePreferencesDataStore
 import com.example.feature.chat.MainDispatcherRule
 import com.example.feature.chat.model.domain.ChatError
 import com.example.feature.chat.model.domain.RoomSummary
+import com.example.feature.chat.model.domain.chats.ChatRoomsAction
+import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
+import com.example.feature.chat.model.domain.chats.ChatRoomsEvent
 import com.example.feature.chat.module.local.ChatProfileRepository
 import com.example.feature.chat.room
 import com.example.feature.chat.usecase.CreateRoomUseCase
