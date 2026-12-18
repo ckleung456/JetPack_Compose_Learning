@@ -19,7 +19,7 @@ import com.example.feature.business.business
 import com.example.feature.business.fakeBusinessLocalRepository
 import com.example.feature.business.model.domain.BusinessFilter
 import com.example.feature.business.model.domain.BusinessListEvent
-import com.example.feature.business.ui.viewmodel.BusinessesViewModel
+import com.example.feature.business.ui.businessList.BusinessesViewModel
 import com.example.feature.business.usecase.BuildBusinessSectionsUseCase
 import com.example.feature.business.usecase.GetCurrentAddressUseCase
 import com.example.feature.business.usecase.ObserveLikedBusinessIdsUseCase

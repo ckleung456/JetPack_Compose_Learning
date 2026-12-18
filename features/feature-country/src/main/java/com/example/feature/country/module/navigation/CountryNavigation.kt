@@ -12,9 +12,9 @@ import com.example.presentation.navigation.module.Navigator
 import com.example.feature.country.R
 import com.example.feature.country.api.CountryRoute
 import com.example.feature.country.model.domain.CountryUi
-import com.example.feature.country.ui.screens.CountriesScreen
-import com.example.feature.country.ui.screens.CountryDetailScreen
-import com.example.feature.country.ui.viewmodel.CountryDetailViewModel
+import com.example.feature.country.ui.countries.CountriesScreen
+import com.example.feature.country.ui.detail.CountryDetailScreen
+import com.example.feature.country.ui.detail.CountryDetailViewModel
 
 private const val COUNTRY_DETAIL_KEY = "countryDetailKey"
 

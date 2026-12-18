@@ -14,7 +14,7 @@ import com.example.feature.country.R
 import com.example.feature.country.country
 import com.example.feature.country.model.domain.CountriesUIState
 import com.example.feature.country.module.network.CountryRepository
-import com.example.feature.country.ui.viewmodel.CountriesViewModel
+import com.example.feature.country.ui.countries.CountriesViewModel
 import com.example.feature.country.usecase.GetCountriesUseCase
 import com.example.feature.country.usecase.SearchCountriesUseCase
 import com.example.presentation.model.UIState

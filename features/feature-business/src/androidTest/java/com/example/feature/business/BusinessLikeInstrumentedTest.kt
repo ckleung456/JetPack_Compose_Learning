@@ -22,7 +22,7 @@ import com.example.feature.business.model.domain.BusinessSectionUi
 import com.example.feature.business.model.domain.BusinessUi
 import com.example.feature.business.ui.components.BusinessTestTags
 import com.example.feature.business.ui.components.LikeToggleButton
-import com.example.feature.business.ui.screens.BusinessList
+import com.example.feature.business.ui.businessList.BusinessList
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList

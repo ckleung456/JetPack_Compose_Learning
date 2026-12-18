@@ -14,6 +14,8 @@ import com.example.feature.doordash.model.domain.RestaurantDetailDataModel
 import com.example.feature.doordash.module.domain.DoordashDbRepository
 import com.example.feature.doordash.module.network.DoorDashRepository
 import com.example.feature.doordash.restaurant
+import com.example.feature.doordash.ui.detail.RestaurantDetailViewModel
+import com.example.feature.doordash.ui.resturantList.RestaurantListsViewModel
 import com.example.feature.doordash.usecase.GetNearByRestaurantsUseCase
 import com.example.feature.doordash.usecase.GetRestaurantDetailUseCase
 import com.example.feature.doordash.usecase.LikeRestaurantUseCase
@@ -140,7 +142,11 @@ class DoordashViewModelsTest {
         val detail = RestaurantDetailDataModel(id = 1, name = "One")
         apis.detail = detail
         val savedStateHandle = SavedStateHandle()
-        val viewModel = RestaurantDetailViewModel(savedStateHandle, GetRestaurantDetailUseCase(remote, local), restaurantId = 1)
+        val viewModel = RestaurantDetailViewModel(
+            savedStateHandle,
+            GetRestaurantDetailUseCase(remote, local),
+            restaurantId = 1
+        )
         subscribe(viewModel.uiState)
 
         assertEquals(UIState.Success(detail to LikedStatus.NO_REF), viewModel.uiState.first { it is UIState.Success })
@@ -153,7 +159,11 @@ class DoordashViewModelsTest {
     fun `detail restored from saved state skips the network`() = runTest {
         val cached = RestaurantDetailDataModel(id = 1, name = "Cached") to LikedStatus.LIKED
         val savedStateHandle = SavedStateHandle(mapOf("RestaurantDetailViewModel.ARGUMENT_RESTAURANT" to cached))
-        val viewModel = RestaurantDetailViewModel(savedStateHandle, GetRestaurantDetailUseCase(remote, local), restaurantId = 1)
+        val viewModel = RestaurantDetailViewModel(
+            savedStateHandle,
+            GetRestaurantDetailUseCase(remote, local),
+            restaurantId = 1
+        )
         subscribe(viewModel.uiState)
 
         // Restoring is synchronous now, so the value is there without waiting.
@@ -164,7 +174,11 @@ class DoordashViewModelsTest {
     @Test
     fun `detail shows an error and retry reloads it`() = runTest {
         apis.error = IllegalStateException("offline")
-        val viewModel = RestaurantDetailViewModel(SavedStateHandle(), GetRestaurantDetailUseCase(remote, local), restaurantId = 1)
+        val viewModel = RestaurantDetailViewModel(
+            SavedStateHandle(),
+            GetRestaurantDetailUseCase(remote, local),
+            restaurantId = 1
+        )
         subscribe(viewModel.uiState)
 
         assertEquals(
@@ -184,7 +198,11 @@ class DoordashViewModelsTest {
     @Test
     fun `detail never falls back to loading after success`() = runTest {
         repeat(50) {
-            val viewModel = RestaurantDetailViewModel(SavedStateHandle(), GetRestaurantDetailUseCase(remote, local), restaurantId = 1)
+            val viewModel = RestaurantDetailViewModel(
+                SavedStateHandle(),
+                GetRestaurantDetailUseCase(remote, local),
+                restaurantId = 1
+            )
             val states = mutableListOf<UIState<*>>()
             val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.toList(states) }
 

@@ -8,7 +8,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import com.example.feature.video.R
 import com.example.feature.video.api.VideoRoute
-import com.example.feature.video.ui.screens.VideoFeedRoot
+import com.example.feature.video.ui.feed.VideoFeedRoot
 import com.example.presentation.navigation.model.BottomNavItem
 
 @Composable

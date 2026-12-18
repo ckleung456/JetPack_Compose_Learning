@@ -11,9 +11,9 @@ import com.example.presentation.navigation.model.BottomNavItem
 import com.example.presentation.navigation.module.Navigator
 import com.example.feature.doordash.R
 import com.example.feature.doordash.api.DoordashRoute
-import com.example.feature.doordash.ui.screen.RestaurantDetailScreen
-import com.example.feature.doordash.ui.screen.RestaurantScreen
-import com.example.feature.doordash.ui.viewmodel.RestaurantDetailViewModel
+import com.example.feature.doordash.ui.detail.RestaurantDetailScreen
+import com.example.feature.doordash.ui.resturantList.RestaurantScreen
+import com.example.feature.doordash.ui.detail.RestaurantDetailViewModel
 
 
 @Composable

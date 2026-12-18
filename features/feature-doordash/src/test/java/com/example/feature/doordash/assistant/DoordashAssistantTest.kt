@@ -16,7 +16,7 @@ import com.example.feature.doordash.model.domain.LikedStatus
 import com.example.feature.doordash.module.domain.DoordashDbRepository
 import com.example.feature.doordash.module.network.DoorDashRepository
 import com.example.feature.doordash.restaurant
-import com.example.feature.doordash.ui.viewmodel.RestaurantListsViewModel
+import com.example.feature.doordash.ui.resturantList.RestaurantListsViewModel
 import com.example.feature.doordash.usecase.GetNearByRestaurantsUseCase
 import com.example.feature.doordash.usecase.LikeRestaurantUseCase
 import com.example.presentation.model.UIState
