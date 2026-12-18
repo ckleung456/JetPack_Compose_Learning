@@ -53,10 +53,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/**
- * Drives the video feed: the paged list, the active playback engine (which it owns, so playback survives rotation),
- * autoplay and engine settings, connectivity-based retries and assistant commands.
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class VideoFeedViewModel @Inject constructor(
@@ -119,6 +115,12 @@ class VideoFeedViewModel @Inject constructor(
         observeSettings()
         observeNetwork()
         observeAssistantCommands()
+    }
+
+    override fun onCleared() {
+        engine.value?.release()
+        engine.value = null
+        super.onCleared()
     }
 
     fun onAction(action: VideoFeedAction) {
@@ -296,11 +298,5 @@ class VideoFeedViewModel @Inject constructor(
                 }
             }
         }
-    }
-
-    override fun onCleared() {
-        engine.value?.release()
-        engine.value = null
-        super.onCleared()
     }
 }

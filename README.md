@@ -1,19 +1,19 @@
 # My Application
 
-A native Android app built with Jetpack Compose, showcasing a multi-module architecture with four independent features: a **Country browser**, a **DoorDash-style restaurant list**, a **Yelp-backed "Pizza & Beer" business search** with device-location support and likes, and a **TikTok-style vertical video feed** built on ExoPlayer (Media3) with paging, preloading and two switchable playback engines. An app-wide **in-app assistant** (a floating chat button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**. It's structured as a playground for modern Android patterns — Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, Play Services location, and a layered set of shared core modules.
+A native Android app built with Jetpack Compose, showcasing a multi-module architecture with four independent features: a **Country browser**, a **DoorDash-style restaurant list**, a **Yelp-backed "Pizza & Beer" business search** with device-location support and likes, and a **TikTok-style vertical video feed** built on ExoPlayer (Media3) with paging, preloading and two switchable playback engines. An app-wide **chat** (a floating button with an unread badge) lets people create, search for and join rooms by name and message each other in real time, with FCM / Huawei HMS push while the app is in the background. It runs on a small WebSocket relay server in `server/chat-relay`. An app-wide **in-app assistant** (a second floating button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**. It's structured as a playground for modern Android patterns — Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, OkHttp WebSockets, FCM/HMS push, Play Services location, and a layered set of shared core modules.
 
 ## Documentation
 
 | Topic | Where |
 | --- | --- |
-| Features in depth | [Country](docs/features/country.md) · [DoorDash](docs/features/doordash.md) · [Business](docs/features/business.md) · [Videos](docs/features/videos.md) · [Assistant](docs/features/assistant.md) |
+| Features in depth | [Country](docs/features/country.md) · [DoorDash](docs/features/doordash.md) · [Business](docs/features/business.md) · [Videos](docs/features/videos.md) · [Assistant](docs/features/assistant.md) · [Chat](docs/features/chat.md) |
 | Module dependency rules, Gradle convention plugins, core modules | [docs/architecture.md](docs/architecture.md) |
 | Test approach and coverage | [docs/testing.md](docs/testing.md) |
 | Refreshing the screenshots | [docs/screenshots/README.md](docs/screenshots/README.md) |
 
 ## Screenshots
 
-Captured from the debug build on a Pixel 10 Pro emulator (Android 17, 1280×2856, dark theme) using live API data (the video feed uses public sample clips). The chat button floats at the bottom right of every screen.
+Captured from the debug build on a Pixel 10 Pro emulator (Android 17, 1280×2856, dark theme) using live API data (the video feed uses public sample clips). Two buttons float at the bottom right of every screen: the chat-rooms button and, below it, the assistant's. The chat-rooms button isn't in the screenshots taken before the chat feature existed.
 
 ### Countries
 
@@ -48,6 +48,20 @@ Captured from the debug build on a Pixel 10 Pro emulator (Android 17, 1280×2856
 | <img src="docs/screenshots/videos-fullscreen.png" width="600" alt="Landscape: the current video fills the screen with the system bars, bottom tabs and chat button hidden"> |
 | Landscape plays the current video fullscreen: system bars, bottom tabs, the chat button and the overlays are hidden, and swiping is off. Playback continues without rebuffering |
 
+### Chat
+
+Captured against the local relay server (`server/chat-relay`), with the other people played by scripted users. See [Testing locally with the relay server](docs/features/chat.md#testing-locally-with-the-relay-server).
+
+| Unread badge | Rooms | Room | Search |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/chat-fab.png" width="200" alt="Countries tab with the chat button above the assistant's showing a badge of 6 unread messages"> | <img src="docs/screenshots/chat-rooms.png" width="200" alt="Chats list: Weekend Football, Android Devs and Book Club with unread badges 3, 2 and 1, then Hiking Club, and a New room button"> | <img src="docs/screenshots/chat-room.png" width="200" alt="Hiking Club conversation: Alex's and Priya's messages on the left with their names, the user's own on the right"> | <img src="docs/screenshots/chat-search.png" width="200" alt="Searching rooms for 'club': Hiking Club marked Open and Book Club marked Join"> |
+| The chat button counts unread messages across all rooms; the badge goes once everything is read | Most recent activity first, with the last message and an unread count per room | Your messages on the right, others' on the left with the sender's name | Searches room names on the server as you type; joined rooms say **Open** |
+
+| Name already taken | Not sent → resend | Delete a room |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/chat-room-exists.png" width="200" alt="Dialog: A room named Photo Walks already exists. Do you want to join it?"> | <img src="docs/screenshots/chat-resend.png" width="200" alt="Offline banner and a message marked Not sent with a resend button beside the bubble"> | <img src="docs/screenshots/chat-delete.png" width="200" alt="Confirmation dialog: Delete Android Devs? The room and its messages are removed from this device and you leave the room"> |
+| Creating a room whose name is used offers to join it instead | A message that can't be sent stays marked with a resend button | Long-press a room → **Delete**, then confirm |
+
 ### Assistant
 
 | Chat | Search from another tab | Find at an address |
@@ -72,6 +86,7 @@ MyApplication/
 │   ├── domain/              # Pure contracts: Result/EmptyResult, DataError/Kind, UseCaseOutputWithStatus, LocationAddressProvider, assistant contracts
 │   ├── network/             # Retrofit FlowErrorHandlingCallAdapterFactory + typed RetrofitException, NetworkMonitor (connectivity)
 │   ├── presentation/        # Compose components, UIState, error mapping, location permission requester, Navigation 3 plumbing, immersive/fullscreen effects
+│   ├── push/                # Push channels: FCM or HMS Push Kit picked per device, messaging services, PushMessageHandler multibinding
 │   ├── shared-lib/          # FlowUseCase, ObserveAsEvents, location permission helpers, utilities, AssistantCommandBus, text matching, SharedPreferences/DataStore providers
 │   └── location/            # FusedLocationAddressProvider (Play Services + Geocoder) and its Hilt LocationModule
 └── features/
@@ -79,11 +94,15 @@ MyApplication/
     ├── feature-doordash/    # Browse nearby restaurants, like/unlike them (persisted locally)
     ├── feature-business/    # Search nearby pizza & beer spots on Yelp, filter/search, like, view details
     ├── feature-video/       # TikTok-style vertical video feed: ExoPlayer, paging, preloading, autoplay and engine settings
+    ├── feature-chat/        # Chat rooms over a WebSocket: create/search/join, unread badge, resend, push notifications
+    ├── feature-chat-api/    # Chat contract: ChatRoute, ChatDeepLink (notification → room)
     ├── feature-assistant/   # In-app assistant: on-device NLU, command executor, floating chat UI, AppFunction service
     ├── feature-country-api/ # Countries contract: CountryRoute, typed CountryRequest, CountryQueries + CountrySummary
     ├── feature-doordash-api/# DoorDash contract: DoordashRoute, typed DoordashRequest, RestaurantQueries + RestaurantSummary
     ├── feature-business-api/# Business contract: BusinessRoute, typed BusinessRequest, BusinessQueries + BusinessSummary
     └── feature-video-api/   # Video contract: VideoRoute, typed VideoRequest (open feed, set autoplay), VideoAutoplayChoice
+server/
+└── chat-relay/              # Node/TypeScript WebSocket relay for the chat: rooms, history (SQLite), FCM/HMS push
 ```
 
 Features never depend on each other: they share contracts through their `-api` modules, and the build enforces the module rules. See [docs/architecture.md](docs/architecture.md) for the rules, the Gradle setup and the core modules.
@@ -96,18 +115,20 @@ Features never depend on each other: they share contracts through their `-api` m
 | DoorDash | Nearby restaurants with likes saved in Room, and a detail screen | [docs/features/doordash.md](docs/features/doordash.md) |
 | Business | Yelp pizza and beer places near an address or the device location, with filters, search, likes (DataStore) kept in sync between list and detail | [docs/features/business.md](docs/features/business.md) |
 | Videos | TikTok-style vertical feed on ExoPlayer: paging with a load-more page, preloading with two switchable engines (Media3 PreloadManager or a 3-player pool), shared disk cache, saved autoplay setting, fullscreen in landscape | [docs/features/videos.md](docs/features/videos.md) |
+| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, and FCM/HMS push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
 | Assistant | On-device chat that understands free-form requests and drives every feature; the same functions are exposed to system agents as AppFunctions | [docs/features/assistant.md](docs/features/assistant.md) |
 
 ## Architecture
 
-- **Pattern**: Country and DoorDash use MVVM: Composable screens observe `StateFlow<UIState<T>>` from Hilt `ViewModel`s, user actions call ViewModel functions, and use cases talk to repositories. Business and Videos use an MVI-style state/action/event contract (`onAction`, events through `ObserveAsEvents`) on the same foundations.
-- **DI**: [Hilt](https://dagger.dev/hilt/), with a module per feature (`CountryModule`, `DoordashModule`, `BusinessModule`, `VideoModule`), `LocationModule` in `core:location`, `NetworkMonitorModule` in `core:network`, `PreferenceModule` in `core:shared-lib`, and app-level providers in `AppModule`.
+- **Pattern**: Country and DoorDash use MVVM: Composable screens observe `StateFlow<UIState<T>>` from Hilt `ViewModel`s, user actions call ViewModel functions, and use cases talk to repositories. Business, Videos and Chat use an MVI-style state/action/event contract (`onAction`, events through `ObserveAsEvents`) on the same foundations.
+- **DI**: [Hilt](https://dagger.dev/hilt/), with a module per feature (`CountryModule`, `DoordashModule`, `BusinessModule`, `VideoModule`, `ChatModule`), `LocationModule` in `core:location`, `PushModule` in `core:push`, `NetworkMonitorModule` in `core:network`, `PreferenceModule` in `core:shared-lib`, and app-level providers in `AppModule`.
 - **Navigation**: [Navigation 3](https://developer.android.com/guide/navigation/navigation-3) with type-safe, `@Serializable` route keys and a custom `Navigator`/`NavigationState` layer in `core:presentation` for a shared bottom-nav + top-app-bar shell.
-- **Networking**: Retrofit + OkHttp + Gson, with a custom call adapter (`FlowErrorHandlingCallAdapterFactory`) so repositories return `Flow<T>` and errors surface as typed `RetrofitException`s. The Business feature adds an `AuthInterceptor` that sends the Yelp API key as a `Bearer` token.
+- **Networking**: Retrofit + OkHttp + Gson, with a custom call adapter (`FlowErrorHandlingCallAdapterFactory`) so repositories return `Flow<T>` and errors surface as typed `RetrofitException`s. The Business feature adds an `AuthInterceptor` that sends the Yelp API key as a `Bearer` token. Chat uses an OkHttp `WebSocket` with JSON frames (kotlinx-serialization), kept open only while the app is in the foreground and online, with backoff reconnects.
 - **Errors**: typed `Result<T, E : Error>` / `DataError` in `core:domain` for non-network failures such as location lookup. To fail a `flow {}` with a domain error, throw `ErrorExcept(error)`; `FlowUseCase` unwraps it so the `Failed` output carries the original `Error`. Exceptions that already implement `Error` (e.g. `RetrofitException`) pass through unchanged.
 - **Location**: Play Services Fused Location Provider + `Geocoder` (`core:location`). Runtime permission is requested with `rememberLocationPermissionRequester` (`core:presentation`).
-- **Persistence**: Room (`MyAppDatabase` in `app`, feature-owned DAOs like `LikedDao`) for local state such as liked restaurants. Liked businesses are a small id set in Jetpack DataStore (the app's `DataStore<Preferences>` from `PreferenceModule` in `core:shared-lib`) through `BusinessLocalRepository`. Video settings live in the video feature's own DataStore file.
+- **Persistence**: Room (`MyAppDatabase` in `app`, feature-owned DAOs like `LikedDao` and `ChatDao`) for local state such as liked restaurants and chat rooms/messages. Schemas are exported, and schema changes ship with written migrations (`MIGRATION_2_3` added the chat tables). Liked businesses are a small id set in Jetpack DataStore (the app's `DataStore<Preferences>` from `PreferenceModule` in `core:shared-lib`) through `BusinessLocalRepository`. Video settings live in the video feature's own DataStore file.
 - **Video**: Media3 ExoPlayer with HLS, `DefaultPreloadManager` or a pool of players, a `SimpleCache` disk cache, and the `media3-ui-compose` `ContentFrame` surface (a `TextureView`, so it moves correctly inside the pager). Paging 3 feeds the `VerticalPager`.
+- **Push**: `core:push` picks FCM when Google Play services are available, otherwise Huawei HMS Push Kit (mainland China / Huawei phones), otherwise none. Pushes are data-only and reach features through a Hilt `Set<PushMessageHandler>`.
 - **Async**: Kotlin Coroutines/Flow throughout; `FlowUseCase` standardizes the loading/success/error lifecycle for every use case.
 - **UI**: Jetpack Compose + Material 3, `kotlinx.collections.immutable` for stable list state, Coil for image loading.
 
@@ -117,11 +138,12 @@ API base URLs and API keys are injected as `BuildConfig` fields via the [Secrets
 
 | Key | Used by |
 | --- | --- |
-| `COUNTRY_SERVER_ENDPOINT` | `feature-video` | **Data:** `FakeVideoRemoteDataSource` (stable pages, end of feed, total only when configured, delay, failure rate, every sample is a direct media URL), `VideoPagingSource` (items before/after, unknown total, prepend without overlap, end, errors), `VideoRepositoryImpl` (pages load in order, opens around a restored index, grows a page at a time without a total), `VideoSettingsRepositoryImpl` (defaults, saved values survive a new repository). **Use cases:** one test class each (feed start index, settings stream and read failure, autoplay and engine saved once, failures reported). **Player:** `PoolWindowCalculator`, `DistanceTargetStatusControl`, `PreloadConfig`, both real engines under Robolectric. **ViewModel:** window handed to the engine, autoplay on/off, play/pause kept when neighbours load, plays only while started, position saved, process-death restore, engine switch carries index and position, load-more page pauses and the next page's first video plays, settings read failure falls back to defaults, network regain retries, save failures, assistant commands on a real bus. **UI:** settled page reported with its window, autoplay toggle and settings button, settings sheet, play icon and tap, item error, feed error, offline banner, fullscreen hides controls, load-more loading/retry/end pages. **Assistant:** `VideoRequest` round trips, skill catalog checks |
-| `feature-country` |
+| `COUNTRY_SERVER_ENDPOINT` | `feature-country` |
 | `DOORDASH_SERVER_ENDPOINT` | `feature-doordash` |
 | `YELP_SERVER_ENDPOINT` | `feature-business` |
 | `YELP_API_TOKEN` | `feature-business` (`AuthInterceptor`) |
+| `CHAT_RELAY_WS_URL` | `feature-chat`: the relay server's WebSocket URL. It defaults to `ws://10.0.2.2:8080/ws` (a local server, seen from the emulator) in the committed `local.defaults.properties` |
+| `FIREBASE_APPLICATION_ID`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_SENDER_ID`, `HMS_APP_ID` | `app` → `core:push`. Optional: read from `local.properties` only, and when they are left out the app builds without push. See [Chat push setup](docs/features/chat.md#push-setup-optional) |
 
 Define them in a local, git-ignored `secrets.properties` (or `local.properties`) at the project root:
 
@@ -132,11 +154,11 @@ YELP_SERVER_ENDPOINT=https://api.yelp.com/v3/
 YELP_API_TOKEN=your-yelp-fusion-api-key
 ```
 
-`YELP_API_TOKEN` is a real credential - never hardcode it in source, only in the git-ignored properties file.
+`YELP_API_TOKEN` and the push keys are real credentials: keep them out of source code and only in the git-ignored properties file. For the chat on the emulator, no setting is needed; just start the local server (see [Running the chat locally](#running-the-chat-locally)).
 
 ### Permissions
 
-The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:network` for `NetworkMonitor`), `ACCESS_COARSE_LOCATION`, and `ACCESS_FINE_LOCATION`. Location is requested at runtime only when the user chooses "use my location" in the Business feature; if it is denied, a message is shown and the user can still type an address instead.
+The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:network` for `NetworkMonitor`), `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` and `POST_NOTIFICATIONS`. Notifications (Android 13+) are requested the first time the chat's room list opens; without them chat still works but shows no notifications. Location is requested at runtime only when the user chooses "use my location" in the Business feature; if it is denied, a message is shown and the user can still type an address instead. Debug builds also allow plain `ws://` to `10.0.2.2`/`localhost` (`app/src/debug`) so the chat can reach a local server; release builds need `wss://`.
 
 ## Tech stack
 
@@ -151,11 +173,13 @@ The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:netw
 | Persistence | Room / DataStore Preferences | 2.7.2 / 1.2.1 |
 | Video | Media3 (ExoPlayer, HLS, datasource, database, ui-compose) | 1.11.1 |
 | Paging | Paging 3 (runtime, compose, testing) | 3.5.3 |
-| Networking | Retrofit / OkHttp | 3.0.0 / 4.12.0 |
+| Networking | Retrofit / OkHttp (incl. WebSocket) | 3.0.0 / 4.12.0 |
+| Push | Firebase Cloud Messaging (BOM) / HMS Push Kit | 34.0.0 / 6.12.0.300 |
 | Images | Coil | 3.4.0 |
 | Async | Kotlin Coroutines (+ Play Services) | 1.11.0 |
 | Location | Play Services Location | 21.4.0 |
 | Serialization | Kotlinx Serialization | 1.9.0 |
+| Chat server | Node.js (built-in `node:sqlite`) + TypeScript, `ws`, `firebase-admin`, vitest | Node 22.13+ |
 | Testing | JUnit 4, kotlinx-coroutines-test, Turbine | 4.13.2 / 1.11.0 / 1.2.0 |
 | UI testing | Robolectric, Compose UI Test, Espresso | 4.16 / BOM / 3.7.0 |
 
@@ -164,6 +188,7 @@ The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:netw
 - Android Studio with AGP 9.4 support
 - JDK 17+ to run Gradle (the code targets Java 17)
 - Android SDK platform 37 (compileSdk 37); minSdk 24, targetSdk 36
+- Node.js 22.13+, only to run the chat's relay server
 
 ## Build & run
 
@@ -173,9 +198,29 @@ The app declares `INTERNET`, `ACCESS_NETWORK_STATE` (also declared by `core:netw
 
 Or open the project in Android Studio and run the `app` configuration.
 
+### Running the chat locally
+
+The chat needs its relay server running. On the emulator no configuration is needed:
+
+1. Start the server and keep this terminal open:
+   ```
+   cd server/chat-relay
+   npm install
+   npm run dev
+   ```
+   Wait for `chat-relay listening on :8080`.
+2. Run the app on an emulator and tap the upper floating button.
+3. Optional: in a second terminal, add another chat user to talk to:
+   ```
+   cd server/chat-relay
+   npm run peer -- --room "Test" --name Alex
+   ```
+
+For a phone on USB, troubleshooting, things to try and resetting, see [Testing locally with the relay server](docs/features/chat.md#testing-locally-with-the-relay-server).
+
 ## Testing
 
-There are three kinds of tests:
+There are these kinds of tests:
 
 | Kind | Where | Runs on | Command |
 | --- | --- | --- | --- |
@@ -183,7 +228,8 @@ There are three kinds of tests:
 | Build logic tests (module dependency rules) | `build-logic/convention/src/test` | JVM | `./gradlew :build-logic:convention:test` |
 | UI tests (Compose + Robolectric) | `<module>/src/test` (`*UiTest.kt`) | JVM, no device | `./gradlew testDebugUnitTest` |
 | Component instrumented tests (Compose) | `features/feature-business/src/androidTest` | Emulator or device | `./gradlew :feature-business:connectedDebugAndroidTest` |
-| End-to-end instrumented tests (Compose + Espresso) | `app/src/androidTest` | Emulator or device | `./gradlew :app:connectedDebugAndroidTest` |
+| End-to-end instrumented tests (Compose + Espresso), Room migration test | `app/src/androidTest` | Emulator or device | `./gradlew :app:connectedDebugAndroidTest` |
+| Chat relay server tests (vitest) | `server/chat-relay/test` | Node | `cd server/chat-relay && npm test` |
 
 Run a single module with e.g. `./gradlew :feature-business:testDebugUnitTest`. Reports are written to `<module>/build/reports/tests/testDebugUnitTest/index.html` (JVM) and `app/build/reports/androidTests/connected/debug/index.html` (instrumented).
 

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chat button -->
+    <string name="chat_open">Open chat</string>
+    <plurals name="chat_open_with_unread">
+        <item quantity="one">Open chat, %d unread message</item>
+        <item quantity="other">Open chat, %d unread messages</item>
+    </plurals>
+
+    <!-- Rooms list -->
+    <string name="chat_rooms_title">Chats</string>
+    <string name="chat_new_room">New room</string>
+    <string name="chat_search_rooms">Search rooms</string>
+    <string name="chat_search_placeholder">Room name</string>
+    <string name="chat_search_no_results">No rooms found</string>
+    <string name="chat_edit_name">Edit your name</string>
+    <string name="chat_no_rooms">No rooms yet. Create one, or search for a room to join.</string>
+    <string name="chat_no_messages_yet">No messages yet</string>
+    <string name="chat_room_options">Room options</string>
+    <string name="chat_join">Join</string>
+    <string name="chat_open_room">Open</string>
+    <string name="chat_offline_banner">Offline. Messages will be marked so you can resend them.</string>
+
+    <!-- Dialogs -->
+    <string name="chat_name_title">Your name</string>
+    <string name="chat_name_message">Others see this name next to your messages.</string>
+    <string name="chat_name_required_message">Choose a name to chat with. Others see it next to your messages.</string>
+    <string name="chat_name_label">Name</string>
+    <string name="chat_save">Save</string>
+    <string name="chat_cancel">Cancel</string>
+    <string name="chat_not_now">Not now</string>
+    <string name="chat_create_title">New room</string>
+    <string name="chat_create_message">The room name is also its ID: anyone who searches for it can join.</string>
+    <string name="chat_room_name_label">Room name</string>
+    <string name="chat_create">Create</string>
+    <string name="chat_room_exists_title">Room already exists</string>
+    <string name="chat_room_exists_message">A room named “%1$s” already exists. Do you want to join it?</string>
+    <string name="chat_delete">Delete</string>
+    <string name="chat_delete_title">Delete “%1$s”?</string>
+    <string name="chat_delete_message">The room and its messages are removed from this device and you leave the room. Other members keep it.</string>
+
+    <!-- Room -->
+    <string name="chat_input_hint">Message</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_resend">Resend message</string>
+    <string name="chat_not_sent">Not sent</string>
+    <string name="chat_anonymous">Anonymous</string>
+    <string name="chat_room_not_found">This room is no longer on this device</string>
+    <string name="chat_you">You</string>
+
+    <!-- Errors -->
+    <string name="chat_error_offline">You’re offline. Try again when you’re connected.</string>
+    <string name="chat_error_timeout">The chat server didn’t respond. Try again.</string>
+    <string name="chat_error_invalid_room_name">Room names need 1 to 40 characters.</string>
+    <string name="chat_error_invalid_name">Names need 1 to 24 characters.</string>
+    <string name="chat_error_generic">Something went wrong. Try again.</string>
+
+    <!-- Notifications -->
+    <string name="chat_notification_channel">Chat messages</string>
+</resources>

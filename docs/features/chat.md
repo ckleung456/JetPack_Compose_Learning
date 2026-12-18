@@ -1,0 +1,154 @@
+# Chat (rooms, real-time messages, background push)
+
+[← Back to README](../../README.md)
+
+A second floating button, above the assistant's, opens the chat. Users pick a display name, then create, search for and join rooms by name, and chat with anyone else in the room on another device. The button shows the number of unread messages across all rooms; the badge goes away once everything is read.
+
+**To try it on your computer**, see [Testing locally with the relay server](#testing-locally-with-the-relay-server). It takes three commands and needs no accounts.
+
+| What | How it behaves |
+| --- | --- |
+| Your name | Asked for the first time the chat opens; change it with the person icon. Others see it next to your messages. Each install also gets a random user id that marks "your" messages. |
+| Room list | Joined rooms, most recently active first, with the last message, its time and an unread badge. Long-press a room → **Delete** → confirm. Deleting leaves the room and removes it and its messages from this device only. |
+| New room | The name is the room's id ("Hiking Club", " hiking  club" and "HIKING CLUB" are the same room). If the name is taken, you're asked whether to join that room instead. |
+| Search | Searches room names on the server as you type (joined rooms are marked **Open**, others **Join**). Offline, it shows matching rooms you've joined. |
+| Room | Your messages on the right, everyone else's on the left with the sender's name at the start of a run (the bubble is the shared `ChatBubble` from `core:presentation`, also used by the assistant). Opening a room marks it read and clears its notification. |
+| Failed messages | A message that can't be sent (offline, or no server ack within 10 s) stays in the room marked **Not sent** with a resend button. Messages still sending when the app was killed are marked failed on the next start. |
+| Background | About 5 s after the app leaves the foreground, the socket closes. New messages then arrive as a push (FCM, or HMS on Huawei phones without Google Play services), are stored so the badge is right, and show a notification per room that opens that room. When the app comes back it reconnects and catches up on anything it missed. |
+
+## Why there is a relay server
+
+The original plan used the free websocket.in relay, but it rejected the provided API key ("Unkown API Key"), and a pure broadcast relay can't do what the feature needs anyway: it has no rooms, no history, no unread counts and can't trigger push. `server/chat-relay` replaces it with a small Node service that hosts the WebSocket, stores rooms/members/recent messages in SQLite, answers search and "name taken" authoritatively, and sends FCM/HMS pushes to members who have no open connection. See [server/chat-relay/README.md](../../server/chat-relay/README.md).
+
+## How it fits together
+
+```
+ChatFab ──▶ ChatRoute.Rooms ──▶ ChatRoute.Room(id)          (Nav3 screens, pushed on the current tab)
+   │              │                    │
+   └── ViewModels (MVI: State / Action / Event, Root + Screen composables)
+                  │
+              use cases ──▶ ChatRepository (Room: chat_rooms, chat_messages)
+                                │        ▲
+             ChatRemoteDataSource        │ frames (msg, ack, ...)
+                  │                      │
+               ChatSocket (OkHttp WebSocket) ◀── ChatConnectionManager
+                                                  (foreground + online → connected, backoff, 5 s background grace)
+   PushManager (core:push) ──▶ FCM | HMS ──▶ PushMessageDispatcher ──▶ ChatPushHandler ──▶ Room + notification
+```
+
+- **Protocol**: JSON frames with a `type` (`hello`, `join`, `leave`, `send`/`ack`, `msg`, `search`, `create`, `sync`, `register_push`). Defined in `ChatFrames.kt` and `server/chat-relay/src/protocol.ts`. Unknown types and fields are ignored by both sides.
+- **Delivery**: a sent message is stored locally as `SENDING` with a client-made id, becomes `SENT` with the server's time on `ack`, and `FAILED` otherwise. The same id dedupes a message arriving via socket, sync and push. Server times are strictly increasing, so each room's newest one is its sync cursor.
+- **Membership**: every connection starts with `hello` carrying the full list of joined rooms, which replaces the server's list, so a room deleted while offline stops getting messages and pushes.
+- **Storage**: entities and the DAO live in `feature-chat`; the app's `MyAppDatabase` (version 3) includes them with a written `MIGRATION_2_3`, so liked restaurants survive the upgrade.
+- **Push (`core:push`)**: `PushProviderSelector` picks FCM when Google Play services are available, otherwise HMS, otherwise none. Firebase is initialized from `local.properties` values instead of `google-services.json`, and the HMS app id comes from a manifest placeholder, so the app builds and runs with no push setup at all. Pushes are data-only, so the app always decides what to show. Features receive them through a Hilt `Set<PushMessageHandler>`.
+
+## Testing locally with the relay server
+
+The chat needs the relay server running. For development, run it on your own computer. No accounts or keys are needed. Push stays off, and everything else works.
+
+### 1. Start the server
+
+You need [Node.js](https://nodejs.org) **22.13 or newer**; check with `node -v`.
+
+```sh
+cd server/chat-relay
+npm install        # first time only
+npm run dev        # restarts itself when you edit src/
+```
+
+Wait until it prints `chat-relay listening on :8080 (ws path /ws)`. It also prints `Push: disabled` when no push credentials are set; that is expected. To check that the server is up, open <http://localhost:8080/healthz> in a browser. It should answer `ok`. Leave this terminal open.
+
+### 2. Point the app at the server
+
+| Running the app on | What to do |
+| --- | --- |
+| **Android emulator** | Nothing. The default `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws` (in `local.defaults.properties`) already reaches your computer. `10.0.2.2` is the emulator's address for the host machine. |
+| **Phone over USB** | Run `adb reverse tcp:8080 tcp:8080`, so the phone's `localhost:8080` reaches your computer. Then add `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` to `local.properties` and rebuild. Run `adb reverse` again each time you reconnect the phone. |
+
+Debug builds may use plain `ws://` only for `10.0.2.2`, `localhost` and `127.0.0.1` (`app/src/debug/res/xml/network_security_config.xml`). Release builds need `wss://`. After you change `local.properties`, rebuild the app: the URL is compiled into `BuildConfig`.
+
+### 3. Run the app and open the chat
+
+1. Install and start the debug build: run `./gradlew :app:installDebug`, or use the `app` run configuration in Android Studio.
+2. Tap the **upper** floating button at the bottom right; the lower one is the assistant.
+3. Enter your name when asked.
+4. Tap **New room** and create a room, for example `Test`.
+
+If the screen shows the offline banner, the app can't reach the server. See [Troubleshooting](#troubleshooting).
+
+### 4. Add a second user
+
+Chatting needs someone else in the room. You can either start a terminal user or use a second device.
+
+**A terminal user** is the easiest. Open a second terminal:
+
+```sh
+cd server/chat-relay
+npm run peer -- --room "Test" --name Alex
+```
+
+It joins the room, which it creates if needed, and prints the room's recent messages and every new one. Each line you type is sent as Alex. Press Ctrl+C to quit. Options:
+- `--room`: the room name; it is matched the same way as in the app, ignoring case and extra spaces.
+- `--name`: the sender name. The same name is the same user each time.
+- `--url`: the server address; the default is `ws://localhost:8080/ws`.
+
+**A second emulator or phone** also works. Run the app there too, then use **Search** to find `Test` and join it.
+
+### 5. Things to try
+
+| Check | How |
+| --- | --- |
+| Left/right bubbles | Type in the peer terminal: Alex's messages appear on the left with the name, yours on the right. |
+| Unread badge | Go back to any tab and send a few lines from the peer. The chat button and the room row show the count. Open the room and both badges disappear. |
+| Name taken → join | In the app, create a room named `test` or `TEST ` while `Test` exists. You are asked whether to join it. |
+| Search | Run `npm run peer -- --room "Book Club" --name Sam`. In the app, tap **Search** and type `boo`. |
+| Resend | Stop the server with Ctrl+C in its terminal and send a message. After about 10 s it shows **Not sent** with a resend button. Start the server again with `npm run dev`, wait for the offline banner to go away, then tap resend. |
+| Catch-up after background | Press Home, wait more than 5 s (the socket closes), send from the peer, then reopen the app. The messages and the badge are there. Without push credentials no notification is shown; that needs the [push setup](#push-setup-optional). |
+| Delete | Long-press a room → **Delete** → confirm. |
+
+### 6. Reset
+
+- **Server data:** stop the server and delete `server/chat-relay/data/`. Rooms, messages and memberships live in `data/chat.db`.
+- **App data:** `adb shell pm clear com.example.myapplication`. This also clears the other features' saved data. The chat then asks for a name again and the device becomes a new user.
+
+### Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Offline banner never goes away | The server isn't running, or the URL is wrong. Check <http://localhost:8080/healthz>. On a phone, `adb reverse` was not run (or the phone was reconnected since), or `local.properties` was changed without rebuilding. |
+| `CLEARTEXT communication ... not permitted` in Logcat | A release build, or a host other than `10.0.2.2`/`localhost` over `ws://`. Use a debug build, or `wss://`. |
+| `EADDRINUSE` when starting the server | Port 8080 is taken. Create `server/chat-relay/.env` with `PORT=8081`; the `dev`, `start` and `peer` scripts read it. Then use `:8081` in `CHAT_RELAY_WS_URL` and in `adb reverse`. |
+| `npm run dev` fails with `node:sqlite` errors | Node is older than 22.13. |
+
+## Using a deployed server
+
+Deploy `server/chat-relay` (it has a Dockerfile; see its [README](../../server/chat-relay/README.md)) behind TLS. Then set `CHAT_RELAY_WS_URL=wss://your-host/ws` in `local.properties` and rebuild.
+
+## Push setup (optional)
+
+Without push, the chat still works: the app catches up when it returns to the foreground. With push, members whose app is in the background get a notification.
+
+- **FCM:**
+  1. Create a Firebase project and add an Android app with the package `com.example.myapplication`.
+  2. Set `FIREBASE_APPLICATION_ID`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID` and `FIREBASE_SENDER_ID` in `local.properties`. The app reads these instead of `google-services.json`.
+  3. On the server, set `GOOGLE_APPLICATION_CREDENTIALS` in `server/chat-relay/.env` to the path of a service-account key (Firebase console → Project settings → Service accounts).
+- **HMS** (Huawei phones, including mainland China):
+  1. Create the app in AppGallery Connect and enable Push Kit.
+  2. Add your signing certificate's SHA-256 fingerprint.
+  3. Set `HMS_APP_ID` in `local.properties`, and `HMS_APP_ID` plus `HMS_CLIENT_SECRET` in the server's `.env`.
+
+Restart the server after editing `.env`.
+
+## Limits
+
+- Rooms are public: anyone who knows or searches a name can join. There is no authentication; the server trusts the user id the app sends. Add auth before exposing it beyond a trusted group.
+- Mainland-China phones that are neither Huawei nor have Google Play services (Xiaomi, OPPO, vivo, ...) get no push yet; they catch up when the app opens. Adding a push aggregator (JPush/Getui) means one more `PushProvider` and a server sender.
+- One device per user id (each install is its own user).
+
+## Tests
+
+- **Unit (`feature-chat`)**: protocol encode/decode; the repository against an in-memory Room DB and a fake socket (ack → sent, ack timeout → failed → resend, offline send kept as failed, dedupe, unread and mark-read, unjoined rooms dropped, ordering by activity, create taken/new, search merge and timeout, hello/register/sync on connect, delete + leave, push storage, stale sending → failed); `ChatConnectionManager` (connects in foreground, grace period, quick app switch keeps the socket, offline, backoff, token re-registration); both ViewModels (name prompt, create/taken/join, delete confirmation, debounced and offline search, mark-read only while visible, process-death restore).
+- **Compose (Robolectric)**: bubbles on the right/left, resend only on failed messages, room tap/long-press/delete menu/confirm, offline banner, FAB badge (shown, capped at 99+, hidden).
+- **`core:push`**: provider selection (FCM, HMS fallback, none) and dispatch to handlers.
+- **Instrumented (`app`)**: `MyAppDatabaseMigrationTest` migrates a version 2 database with a liked restaurant to version 3 and validates the schema.
+- **Server**: `npm test` (vitest) covers relay/ack/push routing, invalid tokens, duplicate sends, sync cursors, create/search, membership replacement, validation and rate limiting.

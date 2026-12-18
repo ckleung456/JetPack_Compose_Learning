@@ -21,6 +21,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
@@ -29,6 +30,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- HMS Push Kit reads the app id from here; set HMS_APP_ID in local.properties. -->
+        <meta-data
+            android:name="com.huawei.hms.client.appid"
+            android:value="appid=${HMS_APP_ID}" />
         <!-- The assistant's AppFunction service is declared in :feature-assistant's manifest and merged in. -->
     </application>
 

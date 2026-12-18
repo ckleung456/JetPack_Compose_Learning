@@ -17,6 +17,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Huawei Mobile Services (HMS Push Kit) for Huawei phones without Google Play services.
+        maven("https://developer.huawei.com/repo/") {
+            content { includeGroupByRegex("com\\.huawei.*") }
+        }
     }
 }
 
@@ -45,3 +49,8 @@ include(":feature-video")
 project(":feature-video").projectDir = file("features/feature-video")
 include(":feature-video-api")
 project(":feature-video-api").projectDir = file("features/feature-video-api")
+include(":core:push")
+include(":feature-chat")
+project(":feature-chat").projectDir = file("features/feature-chat")
+include(":feature-chat-api")
+project(":feature-chat-api").projectDir = file("features/feature-chat-api")

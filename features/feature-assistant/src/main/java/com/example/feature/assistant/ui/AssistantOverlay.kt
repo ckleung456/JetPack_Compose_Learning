@@ -16,7 +16,9 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -38,9 +40,13 @@ import com.example.feature.assistant.ui.viewmodel.AssistantViewModel
 @Composable
 fun AssistantOverlay(
     modifier: Modifier = Modifier,
+    onOpenChange: (isOpen: Boolean) -> Unit = {},
     viewModel: AssistantViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Lets the shell move other floating buttons out of the chat box's way.
+    val currentOnOpenChange by rememberUpdatedState(onOpenChange)
+    LaunchedEffect(state.isOpen) { currentOnOpenChange(state.isOpen) }
     AssistantOverlayContent(state = state, onAction = viewModel::onAction, modifier = modifier)
 }
 

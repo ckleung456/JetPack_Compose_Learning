@@ -1,0 +1,258 @@
+package com.example.feature.chat.module.domain
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.domain.Result
+import com.example.feature.chat.ChatTestDatabase
+import com.example.feature.chat.FakeChatSocket
+import com.example.feature.chat.FakePreferencesDataStore
+import com.example.feature.chat.model.domain.ChatError
+import com.example.feature.chat.model.domain.ConnectionState
+import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.RoomSummary
+import com.example.feature.chat.model.network.ChatPushPayload
+import com.example.feature.chat.model.network.ClientFrame
+import com.example.feature.chat.module.local.ChatProfileRepository
+import com.example.feature.chat.module.network.ChatProtocol
+import com.example.feature.chat.module.network.ChatRemoteDataSource
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.Executor
+
+@RunWith(AndroidJUnit4::class)
+class ChatRepositoryImplTest {
+
+    // Direct executors keep Room on the test thread, so virtual time and DB writes stay in step.
+    private val direct = Executor { it.run() }
+    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ChatTestDatabase::class.java)
+        .allowMainThreadQueries()
+        .setQueryExecutor(direct)
+        .setTransactionExecutor(direct)
+        .build()
+    private val dao = db.chatDao()
+    private val socket = FakeChatSocket().apply { state.value = ConnectionState.CONNECTED }
+    private val profiles = ChatProfileRepository(FakePreferencesDataStore())
+    private var now = 1_000L
+
+    @After
+    fun tearDown() = db.close()
+
+    private fun TestScope.repository(): ChatRepositoryImpl {
+        val repo = ChatRepositoryImpl(
+            dao = dao,
+            remote = ChatRemoteDataSource(socket, ChatProtocol()),
+            profiles = profiles,
+            clock = { now },
+            scope = backgroundScope,
+        )
+        // Unconfined: frames the fake socket receives are applied before receive() returns.
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.processIncoming() }
+        return repo
+    }
+
+    private suspend fun ChatRepositoryImpl.joined(roomId: String = "hiking") =
+        joinRoom(RoomSummary(roomId, roomId.replaceFirstChar { it.uppercase() }))
+
+    private fun msgJson(id: String, roomId: String = "hiking", sender: String = "alex", sentAt: Long = 2_000) =
+        """{"type":"msg","id":"$id","roomId":"$roomId","roomName":"Hiking","senderId":"$sender","senderName":"Alex","text":"hello $id","sentAt":$sentAt}"""
+
+    @Test
+    fun `a sent message is SENDING until the server acks it`() = runTest {
+        val repo = repository()
+        repo.joined()
+
+        repo.sendMessage("hiking", "  hi there ")
+        val sent = socket.sentFrames().filterIsInstance<ClientFrame.Send>().single()
+        assertEquals("hi there", sent.text)
+        assertEquals(MessageStatus.SENDING, dao.getMessage(sent.id)?.status)
+
+        socket.receive("""{"type":"ack","id":"${sent.id}","sentAt":5000}""")
+        val stored = dao.getMessage(sent.id)!!
+        assertEquals(MessageStatus.SENT, stored.status)
+        assertEquals(5_000L, stored.sentAt)
+    }
+
+    @Test
+    fun `a message without an ack fails after the timeout and can be resent`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.sendMessage("hiking", "hi")
+        val id = socket.sentFrames().filterIsInstance<ClientFrame.Send>().single().id
+
+        advanceTimeBy(ChatRepositoryImpl.ACK_TIMEOUT_MS + 1)
+        assertEquals(MessageStatus.FAILED, dao.getMessage(id)?.status)
+
+        repo.resendMessage(id)
+        assertEquals(MessageStatus.SENDING, dao.getMessage(id)?.status)
+        assertEquals(2, socket.sentFrames().filterIsInstance<ClientFrame.Send>().count { it.id == id })
+    }
+
+    @Test
+    fun `sending offline keeps the message, marked failed`() = runTest {
+        val repo = repository()
+        repo.joined()
+        socket.state.value = ConnectionState.DISCONNECTED
+
+        val result = repo.sendMessage("hiking", "hi")
+        runCurrent()
+
+        assertEquals(Result.Error(ChatError.NotConnected), result)
+        val stored = repo.observeMessages("hiking").first().single()
+        assertEquals(MessageStatus.FAILED, stored.status)
+        assertEquals("hi", stored.text)
+    }
+
+    @Test
+    fun `incoming messages are stored once, counted unread, and cleared by markRead`() = runTest {
+        val repo = repository()
+        repo.joined()
+
+        socket.receive(msgJson("m1"))
+        socket.receive(msgJson("m1")) // duplicate, e.g. also delivered by a sync
+        socket.receive(msgJson("m2", sentAt = 3_000))
+
+        assertEquals(2, repo.observeMessages("hiking").first().size)
+        assertEquals(2, repo.observeTotalUnread().first())
+        assertEquals("hello m2", repo.observeRooms().first().single().lastMessagePreview)
+
+        repo.markRead("hiking")
+        assertEquals(0, repo.observeTotalUnread().first())
+    }
+
+    @Test
+    fun `messages for rooms not joined are dropped`() = runTest {
+        val repo = repository()
+        socket.receive(msgJson("m1", roomId = "elsewhere"))
+        assertNull(dao.getMessage("m1"))
+    }
+
+    @Test
+    fun `rooms are ordered by latest activity`() = runTest {
+        val repo = repository()
+        repo.joined("books")
+        now = 1_500
+        repo.joined("hiking")
+        assertEquals(listOf("hiking", "books"), repo.observeRooms().first().map { it.roomId })
+
+        socket.receive(msgJson("m1", roomId = "books", sentAt = 9_000))
+        assertEquals(listOf("books", "hiking"), repo.observeRooms().first().map { it.roomId })
+    }
+
+    @Test
+    fun `creating a room whose name is taken returns the existing room`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.Create)?.let {
+                """{"type":"create_result","reqId":"${it.reqId}","created":false,"room":{"roomId":"hiking","roomName":"Hiking"}}"""
+            }
+        }
+        val repo = repository()
+
+        val result = repo.createRoom("  HIKING ")
+
+        assertEquals(Result.Error(ChatError.NameTaken(RoomSummary("hiking", "Hiking"))), result)
+        assertTrue(repo.observeRooms().first().isEmpty())
+    }
+
+    @Test
+    fun `creating a new room joins it`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.Create)?.let {
+                """{"type":"create_result","reqId":"${it.reqId}","created":true,"room":{"roomId":"${it.roomId}","roomName":"${it.roomName}"}}"""
+            }
+        }
+        val repo = repository()
+
+        val result = repo.createRoom("Hiking  Club")
+
+        assertEquals(Result.Success(RoomSummary("hiking club", "Hiking Club")), result)
+        assertEquals("Hiking Club", repo.observeRooms().first().single().roomName)
+    }
+
+    @Test
+    fun `search times out when the server does not answer`() = runTest {
+        val repo = repository()
+        val result = repo.searchRooms("hik") // the 5s wait runs on virtual time
+        assertEquals(Result.Error(ChatError.Timeout), result)
+    }
+
+    @Test
+    fun `search merges joined rooms with the server's results`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.Search)?.let {
+                """{"type":"search_result","reqId":"${it.reqId}","rooms":[{"roomId":"hiking","roomName":"Hiking"},{"roomId":"hike club","roomName":"Hike Club"}]}"""
+            }
+        }
+        val repo = repository()
+        repo.joined("hiking")
+
+        val result = repo.searchRooms("hik") as Result.Success
+        assertEquals(listOf("hiking", "hike club"), result.data.map { it.roomId })
+    }
+
+    @Test
+    fun `on connect it says hello with its rooms, registers push and syncs`() = runTest {
+        val repo = repository()
+        repo.joined()
+        socket.receive(msgJson("m1", sentAt = 4_000))
+        socket.sent.clear()
+
+        repo.onConnected(pushProvider = "hms", pushToken = "tok")
+
+        val frames = socket.sentFrames()
+        val hello = frames[0] as ClientFrame.Hello
+        assertEquals(listOf("hiking"), hello.rooms.map { it.roomId })
+        assertEquals(ClientFrame.RegisterPush("hms", "tok"), frames[1])
+        assertEquals(4_000L, (frames[2] as ClientFrame.Sync).rooms.single().since)
+    }
+
+    @Test
+    fun `deleting a room removes its messages and leaves it`() = runTest {
+        val repo = repository()
+        repo.joined()
+        socket.receive(msgJson("m1"))
+
+        repo.deleteRoom("hiking")
+
+        assertTrue(repo.observeRooms().first().isEmpty())
+        assertNull(dao.getMessage("m1"))
+        assertEquals(ClientFrame.Leave("hiking"), socket.sentFrames().last())
+    }
+
+    @Test
+    fun `a pushed message is stored once and returned only the first time`() = runTest {
+        val repo = repository()
+        repo.joined()
+        val payload = ChatPushPayload("m1", "hiking", "Hiking", "alex", "Alex", "hi", 2_000)
+
+        assertEquals("m1", repo.onPushMessage(payload)?.id)
+        assertNull(repo.onPushMessage(payload))
+        assertEquals(1, repo.observeTotalUnread().first())
+    }
+
+    @Test
+    fun `messages still sending from a previous run are failed on start`() = runTest {
+        val repo = repository()
+        repo.joined()
+        socket.state.value = ConnectionState.CONNECTED
+        repo.sendMessage("hiking", "hi")
+        val id = socket.sentFrames().filterIsInstance<ClientFrame.Send>().single().id
+
+        // A new process: the previous one's ack timeout never ran.
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { repo.processIncoming() }
+
+        assertEquals(MessageStatus.FAILED, dao.getMessage(id)?.status)
+    }
+}

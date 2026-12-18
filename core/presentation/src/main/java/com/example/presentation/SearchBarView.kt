@@ -81,7 +81,7 @@ fun SearchBarWithLoading(
         value = query,
         onValueChange = onQueryChange,
         modifier = modifier.fillMaxWidth(),
-        placeholder = { SmartAutoSizeText(modifier = modifier.fillMaxWidth(), placeholder) },
+        placeholder = { SmartAutoSizeText(modifier = Modifier.fillMaxWidth(), placeholder) },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Default.Search,

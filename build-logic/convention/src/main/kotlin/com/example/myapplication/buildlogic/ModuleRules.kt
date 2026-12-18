@@ -22,6 +22,7 @@ internal object ModuleRules {
         ":core:domain" to 0,
         ":core:network" to 1,
         ":core:shared-lib" to 1,
+        ":core:push" to 2,
         ":core:presentation" to 2,
         ":core:location" to 2,
     )

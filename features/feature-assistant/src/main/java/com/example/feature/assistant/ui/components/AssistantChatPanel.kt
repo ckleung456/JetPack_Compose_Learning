@@ -1,7 +1,6 @@
 package com.example.feature.assistant.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,9 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.feature.assistant.R
@@ -43,6 +39,7 @@ import com.example.feature.assistant.domain.AssistantSuggestion
 import com.example.feature.assistant.model.AssistantAction
 import com.example.feature.assistant.model.AssistantState
 import com.example.feature.assistant.model.ChatMessageUi
+import com.example.presentation.ChatBubble
 import com.example.presentation.model.asString
 import kotlinx.collections.immutable.ImmutableList
 
@@ -131,29 +128,12 @@ private fun MessageList(
 
 @Composable
 private fun MessageBubble(message: ChatMessageUi) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (message.fromUser) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp, topEnd = 16.dp,
-                bottomStart = if (message.fromUser) 16.dp else 4.dp,
-                bottomEnd = if (message.fromUser) 4.dp else 16.dp,
-            ),
-            color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .testTag(AssistantTestTags.message(message.id))
-                .then(if (message.fromUser) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite }),
-        ) {
-            Text(
-                text = message.message.asString(),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
-    }
+    ChatBubble(
+        text = message.message.asString(),
+        isMine = message.fromUser,
+        bubbleModifier = Modifier.testTag(AssistantTestTags.message(message.id)),
+        announce = !message.fromUser,
+    )
 }
 
 @Composable

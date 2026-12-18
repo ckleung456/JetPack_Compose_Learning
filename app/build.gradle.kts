@@ -1,9 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.myapp.android.application)
     alias(libs.plugins.myapp.android.compose)
     alias(libs.plugins.myapp.android.hilt)
     alias(libs.plugins.myapp.android.room)
 }
+
+/** Optional push credentials from local.properties; blank when not set, which turns that push channel off. */
+val pushKeys = listOf("FIREBASE_APPLICATION_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "HMS_APP_ID")
+val localProperties = Properties().apply {
+    // Through providers, so the configuration cache notices edits to the file.
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
+        ?.let { load(it.reader()) }
+}
+fun localProperty(key: String): String = localProperties.getProperty(key)?.trim().orEmpty()
 
 android {
     namespace = "com.example.myapplication"
@@ -12,7 +23,16 @@ android {
         applicationId = "com.example.myapplication"
         versionCode = 1
         versionName = "1.0"
+
+        pushKeys.forEach { key -> buildConfigField("String", key, "\"${localProperty(key)}\"") }
+        manifestPlaceholders["HMS_APP_ID"] = localProperty("HMS_APP_ID")
     }
+
+    // Push credentials for PushConfig.
+    buildFeatures.buildConfig = true
+
+    // Lets MigrationTestHelper read the exported schemas.
+    sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")
 }
 
 ksp {
@@ -32,6 +52,9 @@ dependencies {
     implementation(project(":feature-business-api"))
     implementation(project(":feature-video"))
     implementation(project(":feature-video-api"))
+    implementation(project(":feature-chat"))
+    implementation(project(":feature-chat-api"))
+    implementation(project(":core:push"))
     implementation(project(":core:shared-lib"))
 
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
@@ -55,4 +78,5 @@ dependencies {
     testImplementation(libs.androidx.junit)
 
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.room.testing)
 }

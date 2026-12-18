@@ -30,14 +30,19 @@
             <option value="$PROJECT_DIR$/core/location" />
             <option value="$PROJECT_DIR$/core/network" />
             <option value="$PROJECT_DIR$/core/presentation" />
+            <option value="$PROJECT_DIR$/core/push" />
             <option value="$PROJECT_DIR$/core/shared-lib" />
             <option value="$PROJECT_DIR$/features/feature-assistant" />
             <option value="$PROJECT_DIR$/features/feature-business" />
             <option value="$PROJECT_DIR$/features/feature-business-api" />
+            <option value="$PROJECT_DIR$/features/feature-chat" />
+            <option value="$PROJECT_DIR$/features/feature-chat-api" />
             <option value="$PROJECT_DIR$/features/feature-country" />
             <option value="$PROJECT_DIR$/features/feature-country-api" />
             <option value="$PROJECT_DIR$/features/feature-doordash" />
             <option value="$PROJECT_DIR$/features/feature-doordash-api" />
+            <option value="$PROJECT_DIR$/features/feature-video" />
+            <option value="$PROJECT_DIR$/features/feature-video-api" />
           </set>
         </option>
       </GradleProjectSettings>
