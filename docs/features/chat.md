@@ -38,6 +38,13 @@ ChatFab ──▶ ChatRoute.Rooms ──▶ ChatRoute.Room(id)          (Nav3 sc
 
 - **Protocol**: JSON frames with a `type` (`hello`, `join`, `leave`, `send`/`ack`, `msg`, `search`, `create`, `sync`, `register_push`). Defined in `ChatFrames.kt` and `server/chat-relay/src/protocol.ts`. Unknown types and fields are ignored by both sides.
 - **Delivery**: a sent message is stored locally as `SENDING` with a client-made id, becomes `SENT` with the server's time on `ack`, and `FAILED` otherwise. The same id dedupes a message arriving via socket, sync and push. Server times are strictly increasing, so each room's newest one is its sync cursor.
+- **Notification taps**: `MainActivity` reads the room id extra (`ChatDeepLink.EXTRA_ROOM_ID`) from the launch intent and from `onNewIntent`, and hands it to `AppShellViewModel`. The view model turns it into back-stack steps, based on the screen the shell last reported:
+  - from a tab screen, the room list and then the room, so Back leads to the list;
+  - from the room list, just the room;
+  - from another room, that room is replaced;
+  - from the same room, nothing.
+
+  `AppFeatureNavigation` runs the steps. A room that isn't on the device closes itself with "room not found".
 - **Membership**: every connection starts with `hello` carrying the full list of joined rooms, which replaces the server's list, so a room deleted while offline stops getting messages and pushes.
 - **Storage**: entities and the DAO live in `feature-chat`; the app's `MyAppDatabase` (version 3) includes them with a written `MIGRATION_2_3`, so liked restaurants survive the upgrade.
 - **Push (`core:push`)**: `PushProviderSelector` picks the first configured channel the phone can use:
@@ -210,5 +217,6 @@ Most Android phones sold in mainland China have no Google Play services, so FCM 
 - **Unit (`feature-chat`)**: protocol encode/decode; the repository against an in-memory Room DB and a fake socket (ack → sent, ack timeout → failed → resend, offline send kept as failed, dedupe, unread and mark-read, unjoined rooms dropped, ordering by activity, create taken/new, search merge and timeout, hello/register/sync on connect, delete + leave, push storage, stale sending → failed); `ChatConnectionManager` (connects in foreground, grace period, quick app switch keeps the socket, offline, backoff, token re-registration); both ViewModels (name prompt, create/taken/join, delete confirmation, debounced and offline search, mark-read only while visible, process-death restore).
 - **Compose (Robolectric)**: bubbles on the right/left, resend only on failed messages, room tap/long-press/delete menu/confirm, offline banner, FAB badge (shown, capped at 99+, hidden).
 - **`core:push`**: provider selection (FCM, then HMS, then JPush, then none), dispatch to handlers, and JPush extras parsing (numbers to strings, nested values dropped, malformed extras ignored, the "already shown" marker). `ChatPushHandler` (in `feature-chat`) stores pushes and notifies, except when the channel already showed the notification, or for duplicates and your own messages.
+- **Notification deep links (`app`)**: `AppShellViewModelTest` (JVM) checks how a tapped notification's room id becomes back-stack steps from each starting screen. `ChatDeepLinkTest` (instrumented) sends real intents to `MainActivity`, both at launch and through `onNewIntent`.
 - **Instrumented (`app`)**: `MyAppDatabaseMigrationTest` migrates a version 2 database with a liked restaurant to version 3 and validates the schema.
 - **Server**: `npm test` (vitest) covers relay/ack/push routing, invalid tokens, duplicate sends, sync cursors, create/search, membership replacement, validation and rate limiting, plus `JPushSender`: request body and auth, the open-room intent, the payload size cap, the optional Xiaomi/OPPO channel ids, and code 1011 marking a registration id as invalid while other errors don't.

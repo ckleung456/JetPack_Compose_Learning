@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 fun ChatRoomRoot(
     onBack: () -> Unit,
     viewModel: ChatRoomViewModel,
+    modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -77,7 +78,7 @@ fun ChatRoomRoot(
         onPauseOrDispose { viewModel.onAction(ChatRoomAction.OnVisibilityChange(false)) }
     }
 
-    ChatRoomScreen(state = state, onAction = viewModel::onAction, snackbarHostState = snackbarHostState)
+    ChatRoomScreen(state = state, onAction = viewModel::onAction, modifier = modifier, snackbarHostState = snackbarHostState)
 }
 
 @Composable

@@ -17,7 +17,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 @Module
 object AppModule {
-    private const val DB_NAME = "MY_APP_DB"
+    internal const val DB_NAME = "MY_APP_DB"
 
     @Singleton
     @Provides

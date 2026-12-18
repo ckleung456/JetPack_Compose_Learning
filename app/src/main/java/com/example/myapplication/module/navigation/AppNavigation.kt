@@ -48,6 +48,7 @@ import com.example.feature.video.module.navigation.VideoNavEntries
 import com.example.feature.video.module.navigation.videoRouteTopDestination
 import com.example.feature.video.module.navigation.videoScreensList
 import com.example.myapplication.viewmodel.AppShellViewModel
+import com.example.myapplication.viewmodel.ShellNavigationStep
 import com.example.feature.assistant.navigation.toAppDestination
 import com.example.feature.assistant.navigation.toNavKey
 import com.example.shared.lib.ObserveAsEvents
@@ -56,8 +57,6 @@ import com.example.shared.lib.assistant.NavigationRequest
 @Composable
 fun AppFeatureNavigation(
     modifier: Modifier = Modifier,
-    pendingChatRoomId: String? = null,
-    onChatDeepLinkHandled: () -> Unit = {},
     shellViewModel: AppShellViewModel = hiltViewModel(),
 ) {
     val topDestinations = listOf<Pair<NavKey, BottomNavItem>>(
@@ -95,26 +94,22 @@ fun AppFeatureNavigation(
             NavigationRequest.Back -> navigator.goBack()
         }
     }
-    // A tapped chat notification: open its room, with the room list beneath it for Back.
-    LaunchedEffect(pendingChatRoomId) {
-        val roomId = pendingChatRoomId ?: return@LaunchedEffect
-        val target = ChatRoute.Room(roomId)
-        when (navigationState.backStacks[navigationState.topLevelRoute]?.lastOrNull()) {
-            target -> Unit // already showing it
-            is ChatRoute.Room -> { // another room: replace it
-                navigator.goBack()
-                navigator.navigate(target)
-            }
-            ChatRoute.Rooms -> navigator.navigate(target)
-            else -> {
-                navigator.navigate(ChatRoute.Rooms)
-                navigator.navigate(target)
+    // Deep links (a tapped chat notification): the view model works out the steps from the screen showing now.
+    ObserveAsEvents(shellViewModel.deepLinkSteps) { steps ->
+        steps.forEach { step ->
+            when (step) {
+                is ShellNavigationStep.Navigate -> navigator.navigate(step.route)
+                ShellNavigationStep.Back -> navigator.goBack()
             }
         }
-        onChatDeepLinkHandled()
     }
     LaunchedEffect(navigationState.topLevelRoute) {
         shellViewModel.onTabChanged(navigationState.topLevelRoute.toAppDestination())
+    }
+    // The screen on top of the current tab.
+    val currentRoute = navigationState.backStacks[navigationState.topLevelRoute]?.lastOrNull()
+    LaunchedEffect(currentRoute) {
+        shellViewModel.onRouteChanged(currentRoute)
     }
 
     CompositionLocalProvider(LocalImmersiveMode provides immersiveMode) {
@@ -159,7 +154,6 @@ fun AppFeatureNavigation(
                 )
                 // App-wide chat button, stacked above the assistant's. Hidden on the chat screens themselves and
                 // while the assistant's chat box is open over it.
-                val currentRoute = navigationState.backStacks[navigationState.topLevelRoute]?.lastOrNull()
                 if (!immersiveMode.isImmersive && currentRoute !is ChatRoute && !isAssistantOpen) {
                     ChatFab(
                         onClick = { navigator.navigate(ChatRoute.Rooms) },
