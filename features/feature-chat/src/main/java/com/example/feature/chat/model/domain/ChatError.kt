@@ -33,4 +33,16 @@ sealed interface ChatError : DataError {
         override val kind = Kind.UNEXPECTED
         override val message: String? = null
     }
+
+    /** The display name is empty or too long. */
+    data object InvalidDisplayName : ChatError {
+        override val kind = Kind.UNEXPECTED
+        override val message: String? = null
+    }
+
+    /** The room isn't on this device: deleted, or a stale notification for a room left earlier. */
+    data object RoomNotFound : ChatError {
+        override val kind = Kind.UNEXPECTED
+        override val message: String? = null
+    }
 }

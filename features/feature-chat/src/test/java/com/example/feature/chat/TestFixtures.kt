@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import com.example.feature.chat.module.domain.ChatClock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainDispatcherRule(
@@ -144,13 +145,15 @@ class FakeChatRepository : ChatRepository {
         searches += query
         return searchResult(query)
     }
+    var sendResult: EmptyResult<ChatError> = Result.Success(Unit)
+    var resendResult: EmptyResult<ChatError> = Result.Success(Unit)
     override suspend fun sendMessage(roomId: String, text: String): EmptyResult<ChatError> {
         sentTexts += roomId to text
-        return Result.Success(Unit)
+        return sendResult
     }
     override suspend fun resendMessage(messageId: String): EmptyResult<ChatError> {
         resent += messageId
-        return Result.Success(Unit)
+        return resendResult
     }
     override suspend fun markRead(roomId: String) {
         markedRead += roomId
@@ -182,3 +185,8 @@ fun message(id: String, roomId: String, mine: Boolean = false, status: MessageSt
         isMine = mine,
         status = status,
     )
+
+/** A fixed "now" for use cases that label times, so tests don't depend on the wall clock. */
+const val TEST_NOW = 1_700_000_000_000L
+
+val testClock = ChatClock { TEST_NOW }

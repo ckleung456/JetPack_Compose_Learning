@@ -1,8 +1,11 @@
 package com.example.feature.chat.model.domain
 
 import androidx.compose.runtime.Immutable
+import com.example.domain.Error
 import com.example.feature.chat.R
 import com.example.presentation.model.UiText
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -21,6 +24,16 @@ data class RoomResultUi(
     val roomId: String,
     val roomName: String,
     val isJoined: Boolean,
+)
+
+/**
+ * Rooms found by a search. When the server can't be reached, [results] are the matching rooms this device has joined
+ * and [error] says why the rest are missing.
+ */
+@Immutable
+data class RoomSearchResultUi(
+    val results: ImmutableList<RoomResultUi> = persistentListOf(),
+    val error: UiText? = null,
 )
 
 @Immutable
@@ -76,4 +89,9 @@ fun ChatError.toUiText(): UiText = when (this) {
     ChatError.InvalidName -> UiText.StringResource(R.string.chat_error_invalid_room_name)
     is ChatError.NameTaken -> UiText.StringResource(R.string.chat_room_exists_message, room.roomName)
     is ChatError.Rejected -> UiText.StringResource(R.string.chat_error_generic)
+    ChatError.InvalidDisplayName -> UiText.StringResource(R.string.chat_error_invalid_name)
+    ChatError.RoomNotFound -> UiText.StringResource(R.string.chat_room_not_found)
 }
+
+/** For a use case's `Failed.error`: chat errors get their own message, anything unexpected a generic one. */
+fun Error.toChatUiText(): UiText = (this as? ChatError)?.toUiText() ?: UiText.StringResource(R.string.chat_error_generic)

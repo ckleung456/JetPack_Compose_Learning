@@ -7,6 +7,7 @@ import com.example.feature.chat.FakeChatNotifier
 import com.example.feature.chat.FakeChatRepository
 import com.example.feature.chat.FakePreferencesDataStore
 import com.example.feature.chat.MainDispatcherRule
+import com.example.feature.chat.R
 import com.example.feature.chat.model.domain.ChatError
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
@@ -14,6 +15,7 @@ import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
 import com.example.feature.chat.model.domain.chats.ChatRoomsEvent
 import com.example.feature.chat.module.local.ChatProfileRepository
 import com.example.feature.chat.room
+import com.example.feature.chat.testClock
 import com.example.feature.chat.usecase.CreateRoomUseCase
 import com.example.feature.chat.usecase.DeleteRoomUseCase
 import com.example.feature.chat.usecase.JoinRoomUseCase
@@ -22,12 +24,14 @@ import com.example.feature.chat.usecase.ObserveProfileUseCase
 import com.example.feature.chat.usecase.ObserveRoomsUseCase
 import com.example.feature.chat.usecase.SearchRoomsUseCase
 import com.example.feature.chat.usecase.SetDisplayNameUseCase
+import com.example.presentation.model.UiText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -48,7 +52,7 @@ class ChatRoomsViewModelTest {
         if (named) profiles.setDisplayName("Sam")
         return ChatRoomsViewModel(
             savedStateHandle = savedStateHandle,
-            observeRooms = ObserveRoomsUseCase(repository),
+            observeRooms = ObserveRoomsUseCase(repository, testClock),
             observeProfile = ObserveProfileUseCase(profiles),
             observeConnection = ObserveConnectionUseCase(repository),
             createRoom = CreateRoomUseCase(repository),
@@ -87,6 +91,40 @@ class ChatRoomsViewModelTest {
 
         assertNull(vm.state.value.dialog)
         assertEquals("Robin", vm.state.value.displayName)
+    }
+
+    @Test
+    fun `an invalid name keeps the dialog open and says why`() = runTest {
+        val vm = viewModel(named = false)
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnDialogInputChange("   "))
+            vm.onAction(ChatRoomsAction.OnDialogConfirm)
+
+            assertEquals(
+                ChatRoomsEvent.ShowMessage(UiText.StringResource(R.string.chat_error_invalid_name)),
+                awaitItem(),
+            )
+        }
+        assertTrue(vm.state.value.dialog is ChatRoomsDialog.EditName)
+        assertNull(vm.state.value.displayName)
+    }
+
+    @Test
+    fun `joining a search result joins it, closes the search and opens the room`() = runTest {
+        repository.searchResult = { Result.Success(listOf(RoomSummary("books", "Books"))) }
+        val vm = viewModel()
+        vm.onAction(ChatRoomsAction.OnSearchActiveChange(true))
+        vm.onAction(ChatRoomsAction.OnSearchQueryChange("boo"))
+        advanceTimeBy(301)
+        val result = vm.state.value.search.results.single()
+        assertFalse(result.isJoined)
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnSearchResultClick(result))
+            assertEquals(ChatRoomsEvent.NavigateToRoom("books"), awaitItem())
+        }
+        assertEquals(listOf(RoomSummary("books", "Books")), repository.joined)
+        assertFalse(vm.state.value.search.isActive)
     }
 
     @Test

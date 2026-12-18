@@ -3,18 +3,15 @@ package com.example.feature.chat.ui.rooms
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.domain.Result
-import com.example.feature.chat.R
+import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.model.domain.ChatError
-import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
 import com.example.feature.chat.model.domain.chats.ChatRoomsEvent
 import com.example.feature.chat.model.domain.chats.ChatRoomsState
 import com.example.feature.chat.model.domain.chats.RoomSearchState
-import com.example.feature.chat.model.domain.toUi
-import com.example.feature.chat.model.domain.toUiText
+import com.example.feature.chat.model.domain.toChatUiText
 import com.example.feature.chat.usecase.CreateRoomUseCase
 import com.example.feature.chat.usecase.DeleteRoomUseCase
 import com.example.feature.chat.usecase.JoinRoomUseCase
@@ -23,10 +20,9 @@ import com.example.feature.chat.usecase.ObserveProfileUseCase
 import com.example.feature.chat.usecase.ObserveRoomsUseCase
 import com.example.feature.chat.usecase.SearchRoomsUseCase
 import com.example.feature.chat.usecase.SetDisplayNameUseCase
-import com.example.presentation.model.UiText
+import com.example.feature.chat.usecase.awaitOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +51,13 @@ class ChatRoomsViewModel @Inject constructor(
     private val deleteRoom: DeleteRoomUseCase,
     private val setDisplayName: SetDisplayNameUseCase,
 ) : ViewModel() {
+
+    companion object {
+        private const val SEARCH_DEBOUNCE_MS = 300L
+        private const val KEY_SEARCH_ACTIVE = "chatRooms.searchActive"
+        private const val KEY_SEARCH_QUERY = "chatRooms.searchQuery"
+        private const val KEY_CREATE_INPUT = "chatRooms.createInput"
+    }
 
     private val _state = MutableStateFlow(
         ChatRoomsState(
@@ -105,20 +108,28 @@ class ChatRoomsViewModel @Inject constructor(
     @OptIn(FlowPreview::class)
     private fun observe() {
         viewModelScope.launch {
-            observeRooms().collect { rooms ->
-                val now = System.currentTimeMillis()
-                _state.update { it.copy(rooms = rooms.map { room -> room.toUi(now) }.toImmutableList(), isLoaded = true) }
+            observeRooms(Unit).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit
+                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(rooms = output.result, isLoaded = true) }
+                    is UseCaseOutputWithStatus.Failed -> {
+                        _state.update { it.copy(isLoaded = true) }
+                        send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+                    }
+                }
             }
         }
         viewModelScope.launch {
-            observeConnection().collect { connection ->
-                _state.update { it.copy(isOnline = connection == ConnectionState.CONNECTED) }
+            observeConnection(Unit).collect { output ->
+                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(isOnline = output.result) }
             }
         }
         viewModelScope.launch {
-            observeProfile().collect { profile ->
+            observeProfile(Unit).collect { output ->
+                if (output !is UseCaseOutputWithStatus.Success) return@collect
+                val profile = output.result
                 _state.update { current ->
-                    val needsName = profile.displayName == null && current.dialog == null
+                    val needsName = profile.displayName.isNullOrBlank() && current.dialog == null
                     current.copy(
                         displayName = profile.displayName,
                         dialog = if (needsName) ChatRoomsDialog.EditName(input = "", isRequired = true) else current.dialog,
@@ -132,26 +143,19 @@ class ChatRoomsViewModel @Inject constructor(
     }
 
     private suspend fun runSearch(query: String) {
-        if (query.isBlank()) {
-            _state.update { it.copy(search = it.search.copy(isSearching = false, results = persistentListOf(), error = null)) }
-            return
-        }
-        _state.update { it.copy(search = it.search.copy(isSearching = true, error = null)) }
-        val joined = _state.value.rooms.map { it.roomId }.toSet()
-        when (val result = searchRooms(query)) {
-            is Result.Success -> _state.update {
-                it.copy(search = it.search.copy(isSearching = false, results = result.data.map { r -> r.toUi(joined) }.toImmutableList()))
-            }
-            is Result.Error -> _state.update { current ->
-                // Offline: still show matching rooms this device has joined.
-                val local = current.rooms.filter { it.roomName.contains(query.trim(), ignoreCase = true) }
-                    .map { RoomSummary(it.roomId, it.roomName).toUi(joined) }
+        searchRooms(query).collect { output ->
+            _state.update { current ->
+                val search = current.search
                 current.copy(
-                    search = current.search.copy(
-                        isSearching = false,
-                        results = local.toImmutableList(),
-                        error = result.error.toUiText(),
-                    )
+                    search = when (output) {
+                        // A blank query finds nothing at once; no spinner for it.
+                        is UseCaseOutputWithStatus.Progress -> search.copy(isSearching = query.isNotBlank(), error = null)
+                        // Offline, the result holds the matching joined rooms and says why the rest are missing.
+                        is UseCaseOutputWithStatus.Success ->
+                            search.copy(isSearching = false, results = output.result.results, error = output.result.error)
+                        is UseCaseOutputWithStatus.Failed ->
+                            search.copy(isSearching = false, results = persistentListOf(), error = output.error.toChatUiText())
+                    }
                 )
             }
         }
@@ -202,10 +206,10 @@ class ChatRoomsViewModel @Inject constructor(
     private fun onDialogConfirm() {
         when (val dialog = _state.value.dialog) {
             is ChatRoomsDialog.EditName -> viewModelScope.launch {
-                if (setDisplayName(dialog.input)) {
-                    closeDialog()
-                } else {
-                    send(ChatRoomsEvent.ShowMessage(UiText.StringResource(R.string.chat_error_invalid_name)))
+                when (val output = setDisplayName(dialog.input).awaitOutcome()) {
+                    is UseCaseOutputWithStatus.Success -> closeDialog()
+                    is UseCaseOutputWithStatus.Failed -> send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+                    is UseCaseOutputWithStatus.Progress -> Unit
                 }
             }
             is ChatRoomsDialog.CreateRoom -> submitCreate(dialog)
@@ -215,7 +219,8 @@ class ChatRoomsViewModel @Inject constructor(
             }
             is ChatRoomsDialog.ConfirmDelete -> viewModelScope.launch {
                 closeDialog()
-                deleteRoom(dialog.roomId)
+                val output = deleteRoom(dialog.roomId).awaitOutcome()
+                if (output is UseCaseOutputWithStatus.Failed) send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
             }
             null -> Unit
         }
@@ -225,20 +230,22 @@ class ChatRoomsViewModel @Inject constructor(
         if (dialog.isSubmitting) return
         _state.update { it.copy(dialog = dialog.copy(isSubmitting = true, error = null)) }
         viewModelScope.launch {
-            when (val result = createRoom(dialog.input)) {
-                is Result.Success -> {
+            when (val output = createRoom(dialog.input).awaitOutcome()) {
+                is UseCaseOutputWithStatus.Success -> {
                     closeDialog()
-                    send(ChatRoomsEvent.NavigateToRoom(result.data.roomId))
+                    send(ChatRoomsEvent.NavigateToRoom(output.result.roomId))
                 }
-                is Result.Error -> when (val error = result.error) {
+                is UseCaseOutputWithStatus.Failed -> when (val error = output.error) {
+                    // The name is used: offer to join that room instead.
                     is ChatError.NameTaken -> {
                         savedStateHandle.remove<String>(KEY_CREATE_INPUT)
                         _state.update { it.copy(dialog = ChatRoomsDialog.RoomExists(error.room)) }
                     }
                     else -> _state.update {
-                        it.copy(dialog = dialog.copy(isSubmitting = false, error = error.toUiText()))
+                        it.copy(dialog = dialog.copy(isSubmitting = false, error = error.toChatUiText()))
                     }
                 }
+                is UseCaseOutputWithStatus.Progress -> Unit
             }
         }
     }
@@ -250,20 +257,18 @@ class ChatRoomsViewModel @Inject constructor(
 
     private fun joinAndOpen(room: RoomSummary) {
         viewModelScope.launch {
-            joinRoom(room)
-            onSearchActiveChange(false)
-            send(ChatRoomsEvent.NavigateToRoom(room.roomId))
+            when (val output = joinRoom(room).awaitOutcome()) {
+                is UseCaseOutputWithStatus.Success -> {
+                    onSearchActiveChange(false)
+                    send(ChatRoomsEvent.NavigateToRoom(output.result))
+                }
+                is UseCaseOutputWithStatus.Failed -> send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+                is UseCaseOutputWithStatus.Progress -> Unit
+            }
         }
     }
 
     private fun send(event: ChatRoomsEvent) {
         viewModelScope.launch { _events.send(event) }
-    }
-
-    private companion object {
-        const val SEARCH_DEBOUNCE_MS = 300L
-        const val KEY_SEARCH_ACTIVE = "chatRooms.searchActive"
-        const val KEY_SEARCH_QUERY = "chatRooms.searchQuery"
-        const val KEY_CREATE_INPUT = "chatRooms.createInput"
     }
 }

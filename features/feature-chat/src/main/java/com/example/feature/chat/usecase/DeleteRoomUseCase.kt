@@ -1,16 +1,25 @@
 package com.example.feature.chat.usecase
 
+import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.module.domain.ChatRepository
 import com.example.feature.chat.module.push.ChatNotifier
+import com.example.shared.lib.FlowUseCase
+import dagger.hilt.android.scopes.ViewModelScoped
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import javax.inject.Inject
 
-/** Leaves the room and deletes it from this device only. */
+@ViewModelScoped
 class DeleteRoomUseCase @Inject constructor(
     private val repository: ChatRepository,
     private val notifier: ChatNotifier,
-) {
-    suspend operator fun invoke(roomId: String) {
-        repository.deleteRoom(roomId)
-        notifier.cancel(roomId)
+) : FlowUseCase<String, Unit, Unit>() {
+
+    override suspend fun flowWork(input: String): Flow<Unit> = flow {
+        repository.deleteRoom(input)
+        notifier.cancel(input)
+        emit(Unit)
     }
+
+    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(intermediate)
 }

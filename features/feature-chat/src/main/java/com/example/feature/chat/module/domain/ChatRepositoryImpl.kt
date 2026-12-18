@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
 
 @Singleton
 class ChatRepositoryImpl @Inject constructor(
@@ -146,7 +147,7 @@ class ChatRepositoryImpl @Inject constructor(
             if (!sent) {
                 markFailed(message.id)
             } else {
-                delay(ACK_TIMEOUT_MS)
+                delay(ACK_TIMEOUT_MS.milliseconds)
                 markFailed(message.id)
             }
         }

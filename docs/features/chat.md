@@ -36,6 +36,14 @@ ChatFab ──▶ ChatRoute.Rooms ──▶ ChatRoute.Room(id)          (Nav3 sc
    PushManager (core:push) ──▶ FCM | HMS | JPush ──▶ PushMessageDispatcher ──▶ ChatPushHandler ──▶ Room + notification
 ```
 
+- **Use cases**: every chat use case is a `FlowUseCase` (`core:shared-lib`), so ViewModels handle `Progress` / `Success` / `Failed` the same way as the other features.
+  - **Streams** (`Observe…`) map repository data to UI models: room rows and message bubbles, with time labels from the injected `ChatClock`; whether the server is reachable; the unread total.
+  - **Actions** emit once. A repository's typed `ChatError` becomes a `Failed` output with that same error, so `NameTaken` still carries the existing room.
+  - **Logic that lives in use cases, not ViewModels:**
+    - a room that disappears fails with `RoomNotFound`;
+    - search skips the server for a blank query, and offline it succeeds with the matching joined rooms plus the reason;
+    - display names are validated (`InvalidDisplayName`);
+    - marking read and deleting also clear the room's notification.
 - **Protocol**: JSON frames with a `type` (`hello`, `join`, `leave`, `send`/`ack`, `msg`, `search`, `create`, `sync`, `register_push`). Defined in `ChatFrames.kt` and `server/chat-relay/src/protocol.ts`. Unknown types and fields are ignored by both sides.
 - **Delivery**: a sent message is stored locally as `SENDING` with a client-made id, becomes `SENT` with the server's time on `ack`, and `FAILED` otherwise. The same id dedupes a message arriving via socket, sync and push. Server times are strictly increasing, so each room's newest one is its sync cursor.
 - **Notification taps**: `MainActivity` reads the room id extra (`ChatDeepLink.EXTRA_ROOM_ID`) from the launch intent and from `onNewIntent`, and hands it to `AppShellViewModel`. The view model turns it into back-stack steps, based on the screen the shell last reported:
@@ -214,6 +222,7 @@ Most Android phones sold in mainland China have no Google Play services, so FCM 
 
 ## Tests
 
+- **Use cases (`feature-chat`)**: one test class per use case: mapping to UI models with a fixed clock, change propagation, `RoomNotFound`, typed errors passed through, the search rules (blank, joined marks, offline fallback), name validation, notification clearing.
 - **Unit (`feature-chat`)**: protocol encode/decode; the repository against an in-memory Room DB and a fake socket (ack → sent, ack timeout → failed → resend, offline send kept as failed, dedupe, unread and mark-read, unjoined rooms dropped, ordering by activity, create taken/new, search merge and timeout, hello/register/sync on connect, delete + leave, push storage, stale sending → failed); `ChatConnectionManager` (connects in foreground, grace period, quick app switch keeps the socket, offline, backoff, token re-registration); both ViewModels (name prompt, create/taken/join, delete confirmation, debounced and offline search, mark-read only while visible, process-death restore).
 - **Compose (Robolectric)**: bubbles on the right/left, resend only on failed messages, room tap/long-press/delete menu/confirm, offline banner, FAB badge (shown, capped at 99+, hidden).
 - **`core:push`**: provider selection (FCM, then HMS, then JPush, then none), dispatch to handlers, and JPush extras parsing (numbers to strings, nested values dropped, malformed extras ignored, the "already shown" marker). `ChatPushHandler` (in `feature-chat`) stores pushes and notifies, except when the channel already showed the notification, or for duplicates and your own messages.

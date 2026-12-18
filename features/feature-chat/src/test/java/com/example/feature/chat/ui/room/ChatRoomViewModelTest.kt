@@ -24,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.example.feature.chat.testClock
 
 class ChatRoomViewModelTest {
     @get:Rule
@@ -36,7 +37,7 @@ class ChatRoomViewModelTest {
         roomId = "hiking",
         savedStateHandle = savedStateHandle,
         observeRoom = ObserveRoomUseCase(repository),
-        observeMessages = ObserveMessagesUseCase(repository),
+        observeMessages = ObserveMessagesUseCase(repository, testClock),
         observeConnection = ObserveConnectionUseCase(repository),
         sendMessage = SendMessageUseCase(repository),
         resendMessage = ResendMessageUseCase(repository),

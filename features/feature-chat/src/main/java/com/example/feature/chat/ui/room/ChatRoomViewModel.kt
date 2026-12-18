@@ -3,29 +3,31 @@ package com.example.feature.chat.ui.room
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.feature.chat.R
-import com.example.feature.chat.model.domain.ConnectionState
+import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.chat.model.domain.ChatMessageUi
 import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
 import com.example.feature.chat.model.domain.chatroom.ChatRoomEvent
 import com.example.feature.chat.model.domain.chatroom.ChatRoomState
-import com.example.feature.chat.model.domain.toUi
+import com.example.feature.chat.model.domain.toChatUiText
 import com.example.feature.chat.usecase.MarkRoomReadUseCase
 import com.example.feature.chat.usecase.ObserveConnectionUseCase
 import com.example.feature.chat.usecase.ObserveMessagesUseCase
 import com.example.feature.chat.usecase.ObserveRoomUseCase
 import com.example.feature.chat.usecase.ResendMessageUseCase
 import com.example.feature.chat.usecase.SendMessageUseCase
-import com.example.presentation.model.UiText
+import com.example.feature.chat.usecase.awaitOutcome
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -77,38 +79,43 @@ class ChatRoomViewModel @AssistedInject constructor(
                 _state.update { it.copy(input = action.text) }
             }
             ChatRoomAction.OnSend -> onSend()
-            is ChatRoomAction.OnResend -> viewModelScope.launch { resendMessage(action.messageId) }
+            // A failed resend leaves the message marked failed, with its resend button; nothing else to show.
+            is ChatRoomAction.OnResend -> viewModelScope.launch { resendMessage(action.messageId).awaitOutcome() }
             is ChatRoomAction.OnVisibilityChange -> isVisible.value = action.visible
         }
     }
 
     private fun observe() {
         viewModelScope.launch {
-            observeRoom(roomId).collect { room ->
-                if (room == null) {
-                    // Deleted, or a stale notification for a room left on this device.
-                    send(ChatRoomEvent.ShowMessage(UiText.StringResource(R.string.chat_room_not_found)))
-                    send(ChatRoomEvent.NavigateBack)
-                } else {
-                    _state.update { it.copy(roomName = room.roomName) }
+            observeRoom(roomId).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit
+                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(roomName = output.result) }
+                    // Not on this device any more (deleted, or a stale notification): say so and leave.
+                    is UseCaseOutputWithStatus.Failed -> {
+                        send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
+                        send(ChatRoomEvent.NavigateBack)
+                    }
                 }
             }
         }
         viewModelScope.launch {
-            observeMessages(roomId).collect { messages ->
-                val now = System.currentTimeMillis()
-                _state.update { it.copy(messages = messages.toUi(now).toImmutableList()) }
+            observeMessages(roomId).collect { output ->
+                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(messages = output.result) }
             }
         }
         viewModelScope.launch {
-            observeConnection().collect { connection ->
-                _state.update { it.copy(isOnline = connection == ConnectionState.CONNECTED) }
+            observeConnection(Unit).collect { output ->
+                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(isOnline = output.result) }
             }
         }
         // Read whatever is on screen: on becoming visible and whenever a message arrives while visible.
         viewModelScope.launch {
-            combine(isVisible, observeMessages(roomId)) { visible, messages -> visible to messages.firstOrNull()?.id }
-                .collect { (visible, _) -> if (visible) markRoomRead(roomId) }
+            val newestMessageId = observeMessages(roomId)
+                .filterIsInstance<UseCaseOutputWithStatus.Success<ImmutableList<ChatMessageUi>>>()
+                .map { it.result.firstOrNull()?.id }
+            combine(isVisible, newestMessageId) { visible, newest -> visible to newest }
+                .collect { (visible, _) -> if (visible) markRoomRead(roomId).awaitOutcome() }
         }
     }
 
@@ -118,7 +125,7 @@ class ChatRoomViewModel @AssistedInject constructor(
         savedStateHandle[KEY_INPUT] = ""
         _state.update { it.copy(input = "") }
         // A failed send stays in the list, marked failed with a resend button; nothing else to report here.
-        viewModelScope.launch { sendMessage(roomId, text) }
+        viewModelScope.launch { sendMessage(SendMessageUseCase.Input(roomId, text)).awaitOutcome() }
     }
 
     private fun send(event: ChatRoomEvent) {
