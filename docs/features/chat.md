@@ -18,7 +18,7 @@ A second floating button, above the assistant's, opens the chat. Users pick a di
 
 ## Why there is a relay server
 
-The original plan used the free websocket.in relay, but it rejected the provided API key ("Unkown API Key"), and a pure broadcast relay can't do what the feature needs anyway: it has no rooms, no history, no unread counts and can't trigger push. `server/chat-relay` replaces it with a small Node service that hosts the WebSocket, stores rooms/members/recent messages in SQLite, answers search and "name taken" authoritatively, and sends FCM/HMS pushes to members who have no open connection. See [server/chat-relay/README.md](../../server/chat-relay/README.md).
+`server/chat-relay` is a small Node service that hosts the WebSocket, stores rooms/members/recent messages in SQLite, answers search and "name taken" authoritatively, and sends FCM/HMS pushes to members who have no open connection. See [server/chat-relay/README.md](../../server/chat-relay/README.md).
 
 ## How it fits together
 
