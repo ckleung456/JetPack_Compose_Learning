@@ -1,43 +1,72 @@
 /**
  * A terminal chat user for testing the app against a local relay, so one emulator has someone to talk to.
  *
- *   npm run peer -- --room "Hiking Club" --name Alex [--url ws://localhost:8080/ws]
+ *   npm run peer -- --room "Hiking Club" --name Alex [--server http://localhost:8080] [--password ...]
  *
- * Creates the room if it doesn't exist, joins it, prints the recent history and every new message, and sends each
- * line you type. Ctrl+C to quit.
+ * Signs in as peer-<name>@example.test (registering it the first time), opens the WebSocket with the access token,
+ * creates/joins the room, prints the recent history and every new message, and sends each line you type.
+ * With --anonymous it skips sign-in, for a server running with AUTH_REQUIRED=false. Ctrl+C to quit.
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import WebSocket from "ws";
-import { cleanRoomName, toRoomId } from "../src/protocol.js";
+import { cleanRoomName, PROTOCOL_VERSION, toRoomId } from "../src/protocol.js";
 
 const { values } = parseArgs({
   options: {
     room: { type: "string", default: "Test" },
     name: { type: "string", default: "Peer" },
-    url: { type: "string", default: `ws://localhost:${process.env.PORT ?? 8080}/ws` },
+    server: { type: "string", default: `http://localhost:${process.env.PORT ?? 8080}` },
+    password: { type: "string", default: "peer-password" },
+    anonymous: { type: "boolean", default: false },
   },
 });
 const roomName = cleanRoomName(values.room!);
 const roomId = toRoomId(roomName);
 const name = values.name!;
-// Stable per name, so restarting the peer keeps "its" messages and membership.
-const userId = `peer-${name.toLowerCase()}`;
+const server = values.server!.replace(/\/$/, "");
+const wsUrl = server.replace(/^http/, "ws") + "/ws";
 
-const ws = new WebSocket(values.url!);
+/** Logs in, or registers on first use. Returns the access token and this account's user id. */
+async function signIn(): Promise<{ token: string; userId: string }> {
+  const email = `peer-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}@example.test`;
+  const deviceId = `peer-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const post = (path: string, body: object) =>
+    fetch(`${server}/v1/auth/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  let res = await post("login", { email, password: values.password, deviceId });
+  if (res.status === 401) res = await post("register", { email, password: values.password, displayName: name, deviceId });
+  if (!res.ok) throw new Error(`sign-in failed: ${res.status} ${await res.text()}`);
+  const body = (await res.json()) as { accessToken: string; user: { id: string } };
+  return { token: body.accessToken, userId: body.user.id };
+}
+
+let auth: { token: string; userId: string };
+try {
+  auth = values.anonymous ? { token: "", userId: `peer-${name.toLowerCase()}` } : await signIn();
+} catch (e) {
+  console.error(`Can't sign in at ${server}: ${(e as Error).message}. Is the relay running (npm run dev)?`);
+  process.exit(1);
+}
+const { userId } = auth;
+
+const ws = new WebSocket(wsUrl, auth.token ? { headers: { Authorization: `Bearer ${auth.token}` } } : {});
 const send = (frame: object) => ws.send(JSON.stringify(frame));
 const time = (ms: number) => new Date(ms).toLocaleTimeString();
 // Our sent messages waiting for the server's ack, which is when they are printed (with the server's time).
 const pending = new Map<string, string>();
 
 ws.on("open", () => {
-  console.log(`Connected to ${values.url} as ${name}. Room "${roomName}" (id "${roomId}"). Type to send.`);
+  console.log(`Connected to ${wsUrl} as ${name}. Room "${roomName}" (id "${roomId}"). Type to send.`);
   // Hello with no rooms first, so "create" can still tell whether the room is new.
-  send({ type: "hello", userId, name, rooms: [], v: 1 });
+  send({ type: "hello", userId, name, rooms: [], v: PROTOCOL_VERSION });
   send({ type: "create", reqId: "create", roomId, roomName });
   send({ type: "join", roomId, roomName });
-  send({ type: "sync", rooms: [{ roomId, since: 0 }] });
+  send({ type: "sync", rooms: [{ roomId, sinceSeq: 0 }] });
 });
 
 ws.on("message", (data) => {
@@ -46,13 +75,13 @@ ws.on("message", (data) => {
     case "msg":
       if (frame.roomId === roomId) {
         const who = frame.senderId === userId ? "you" : frame.senderName;
-        console.log(`[${time(frame.sentAt)}] ${who}: ${frame.text}`);
+        console.log(`[#${frame.seq} ${time(frame.sentAt)}] ${who}: ${frame.text}`);
       }
       break;
     case "ack": {
       const text = pending.get(frame.id);
       pending.delete(frame.id);
-      if (text !== undefined) console.log(`[${time(frame.sentAt)}] you: ${text}`);
+      if (text !== undefined) console.log(`[#${frame.seq} ${time(frame.sentAt)}] you: ${text}`);
       break;
     }
     case "create_result":
@@ -64,12 +93,16 @@ ws.on("message", (data) => {
   }
 });
 
-ws.on("close", () => {
-  console.log("Disconnected.");
+ws.on("close", (code) => {
+  console.log(code === 4401 ? "Disconnected: token expired or signed out. Run the peer again." : "Disconnected.");
   process.exit(0);
 });
+ws.on("unexpected-response", (_req, res) => {
+  console.error(`WebSocket refused: HTTP ${res.statusCode}`);
+  process.exit(1);
+});
 ws.on("error", (e) => {
-  console.error(`Can't reach ${values.url}: ${e.message || (e as NodeJS.ErrnoException).code}. Is the relay running (npm run dev)?`);
+  console.error(`Can't reach ${wsUrl}: ${e.message || (e as NodeJS.ErrnoException).code}. Is the relay running (npm run dev)?`);
   process.exit(1);
 });
 

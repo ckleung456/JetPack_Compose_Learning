@@ -2,4 +2,5 @@
 <resources>
     <string name="error_title_fail_to_load_image">Failed to load image</string>
     <string name="cd_back">Back</string>
+    <string name="cd_settings">Settings</string>
 </resources>

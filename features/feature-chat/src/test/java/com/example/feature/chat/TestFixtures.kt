@@ -5,6 +5,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import com.example.auth.model.AuthError
+import com.example.auth.model.AuthUser
+import com.example.auth.model.SessionState
+import com.example.auth.session.AccountActions
+import com.example.auth.session.SessionStateProvider
 import com.example.domain.EmptyResult
 import com.example.domain.Result
 import com.example.feature.chat.model.domain.ChatError
@@ -39,6 +44,12 @@ import kotlinx.serialization.json.Json
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import com.example.feature.chat.module.domain.ChatClock
+import com.example.auth.mode.AppMode
+import com.example.auth.mode.AppModeProvider
+import com.example.feature.chat.module.local.LocalChatProfileRepository
+import com.example.feature.chat.module.local.ModeAwareChatProfileRepository
+import com.example.feature.chat.module.local.NotificationPermissionRepository
+import com.example.feature.chat.usecase.SetDisplayNameUseCase
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainDispatcherRule(
@@ -113,6 +124,10 @@ class FakeChatNotifier : ChatNotifier {
     }
     override fun cancel(roomId: String) {
         cancelled += roomId
+    }
+
+    override fun cancelAll() {
+        cancelled += "*"
     }
 }
 
@@ -190,3 +205,53 @@ fun message(id: String, roomId: String, mine: Boolean = false, status: MessageSt
 const val TEST_NOW = 1_700_000_000_000L
 
 val testClock = ChatClock { TEST_NOW }
+
+/** The signed-in account, as chat sees it; also records account actions (rename, sign out). */
+class FakeAccount(
+    user: AuthUser? = AuthUser(id = "me", email = "me@example.test", displayName = "Sam"),
+) : SessionStateProvider, AccountActions {
+    override val state = MutableStateFlow<SessionState>(user?.let { SessionState.SignedIn(it) } ?: SessionState.SignedOut)
+    var renameResult: Result<AuthUser, AuthError>? = null
+    var signOutResult: EmptyResult<AuthError> = Result.Success(Unit)
+    val signOuts = mutableListOf<Boolean>()
+
+    override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> {
+        renameResult?.let { return it }
+        val current = (state.value as SessionState.SignedIn).user.copy(displayName = displayName)
+        state.value = SessionState.SignedIn(current)
+        return Result.Success(current)
+    }
+
+    override suspend fun signOut(everywhere: Boolean): EmptyResult<AuthError> {
+        signOuts += everywhere
+        if (signOutResult is Result.Success) state.value = SessionState.SignedOut
+        return signOutResult
+    }
+}
+
+class FakeAppMode(initial: AppMode = AppMode.SERVER) : AppModeProvider {
+    val state = MutableStateFlow(initial)
+    override val mode: Flow<AppMode> = state
+}
+
+class FakeNotificationPermission(
+    var runtime: Boolean = true,
+    var granted: Boolean = false,
+    var asked: Boolean = false,
+) : NotificationPermissionRepository {
+    override fun isRuntimePermission() = runtime
+    override fun isGranted() = granted
+    override suspend fun claimAsk(): Boolean {
+        val claimed = !asked
+        asked = true
+        return claimed
+    }
+}
+
+/** The mode-aware chat identity over fakes: [account] with the server, [local] without. */
+class ProfileGraph(mode: AppMode = AppMode.SERVER, val account: FakeAccount = FakeAccount()) {
+    val modes = FakeAppMode(mode)
+    val local = LocalChatProfileRepository(FakePreferencesDataStore())
+    val profiles = ModeAwareChatProfileRepository(modes, account, local)
+    fun setDisplayName() = SetDisplayNameUseCase(modes, account, local)
+}

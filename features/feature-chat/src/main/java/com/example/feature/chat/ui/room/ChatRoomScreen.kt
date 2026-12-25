@@ -44,7 +44,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.feature.chat.R
 import com.example.feature.chat.model.domain.MessageStatus
-import com.example.feature.chat.ui.components.ChatTestTags
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 import com.example.feature.chat.model.domain.ChatMessageUi
 import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
 import com.example.feature.chat.model.domain.chatroom.ChatRoomEvent

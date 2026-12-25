@@ -26,6 +26,7 @@
             <option value="$PROJECT_DIR$/build-logic" />
             <option value="$PROJECT_DIR$/build-logic/convention" />
             <option value="$PROJECT_DIR$/core" />
+            <option value="$PROJECT_DIR$/core/auth" />
             <option value="$PROJECT_DIR$/core/domain" />
             <option value="$PROJECT_DIR$/core/location" />
             <option value="$PROJECT_DIR$/core/network" />
@@ -33,6 +34,8 @@
             <option value="$PROJECT_DIR$/core/push" />
             <option value="$PROJECT_DIR$/core/shared-lib" />
             <option value="$PROJECT_DIR$/features/feature-assistant" />
+            <option value="$PROJECT_DIR$/features/feature-auth" />
+            <option value="$PROJECT_DIR$/features/feature-auth-api" />
             <option value="$PROJECT_DIR$/features/feature-business" />
             <option value="$PROJECT_DIR$/features/feature-business-api" />
             <option value="$PROJECT_DIR$/features/feature-chat" />
@@ -41,6 +44,8 @@
             <option value="$PROJECT_DIR$/features/feature-country-api" />
             <option value="$PROJECT_DIR$/features/feature-doordash" />
             <option value="$PROJECT_DIR$/features/feature-doordash-api" />
+            <option value="$PROJECT_DIR$/features/feature-settings" />
+            <option value="$PROJECT_DIR$/features/feature-settings-api" />
             <option value="$PROJECT_DIR$/features/feature-video" />
             <option value="$PROJECT_DIR$/features/feature-video-api" />
           </set>

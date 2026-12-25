@@ -1,14 +1,37 @@
 # chat-relay
 
-The server behind the app's chat (`features/feature-chat`). It:
+The server behind the app's accounts and chat (`features/feature-auth`, `features/feature-chat`). It:
 
-- runs the WebSocket the app connects to while it's in the foreground (`/ws`);
-- keeps rooms, members and the last 500 messages per room in SQLite, so apps catch up after being offline and
-  room search / "name already taken" are answered authoritatively;
-- sends a push (FCM, HMS Push Kit for Huawei phones without Google Play services, or JPush for Xiaomi/OPPO/vivo/Honor/Meizu phones in mainland China) to members who have
-  no open connection, i.e. whose app is in the background or closed.
+- registers and signs in accounts (email + password) and issues access and refresh tokens (`/v1/auth/*`);
+- runs the WebSocket the app connects to while it's in the foreground (`/ws`). The socket opens only with a valid
+  access token;
+- keeps users, rooms, members and messages, so apps catch up after being offline and room search / "name already
+  taken" are answered authoritatively. Every message gets a per-room sequence number (`seq`), and that number is the
+  sync cursor;
+- sends a push (FCM, HMS Push Kit for Huawei phones without Google Play services, or JPush for
+  Xiaomi/OPPO/vivo/Honor/Meizu phones in mainland China) to every device of members who have no open connection;
+- rate-limits REST calls and chat sends.
 
-The wire protocol is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`.
+The wire protocol (v2) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`.
+
+## Modes: production services when present, local stand-ins otherwise
+
+Each piece of infrastructure is used only when it is configured **and** its npm package loaded (they are
+`optionalDependencies`). Otherwise the server falls back to a local stand-in, so `npm run dev` works with nothing
+installed. The startup log says which mode each piece runs in, e.g. `Modes: db=sqlite redis=memory jwt=mock push=disabled auth=required`.
+`/readyz` reports the same and pings Postgres and Redis.
+
+| Piece | Production (when set) | Fallback | What the fallback can't do |
+|---|---|---|---|
+| Database | Postgres (`DATABASE_URL`, `pg`): hash-partitioned tables | SQLite file (`DB_PATH`, built-in `node:sqlite`); keeps the last 500 messages per room | Run more than one server process; hold large history |
+| Sessions | Redis (`REDIS_URL`, `ioredis`): refresh tokens in hashes, a SET of sessions per user, rotation and "sign out everywhere" as atomic Lua scripts | In-memory maps | Survive a restart (everyone signs in again) |
+| Rate limits | Redis sliding window (Lua) | In-memory | Limits shared across processes |
+| Message `seq` | Redis `INCR` per room, seeded from the database's `last_seq`; the database keeps the final value | In-memory counter seeded the same way | Several processes |
+| Access tokens | HS256 JWT (`JWT_SECRET` of at least 32 bytes, `jose`) | Unsigned mock tokens (`mock.<payload>.unsigned`): anyone can forge one | Anything real. **Refused when `NODE_ENV=production`** |
+
+Passwords are always hashed for real (scrypt, from `node:crypto`). In production (`NODE_ENV=production`) the server
+refuses to start if Postgres or Redis is configured but unreachable, if the JWT secret is missing, or if the schema
+hasn't been migrated.
 
 ## Run locally
 
@@ -16,31 +39,129 @@ Requires Node 22.13+ (for the built-in `node:sqlite`).
 
 ```sh
 npm install
-cp .env.example .env    # optional: port, database path, push credentials
-npm run dev             # ws://localhost:8080/ws
+cp .env.example .env    # optional: port, database path, tokens, push credentials
+npm run dev             # REST on http://localhost:8080/v1, WebSocket on ws://localhost:8080/ws
 npm test
 
-# In another terminal: a second chat user that joins a room and sends what you type
+# In another terminal: a second chat user that signs in (or registers), joins a room and sends what you type
 npm run peer -- --room "Test" --name Alex
 ```
 
-`npm run dev`, `npm start` and `npm run peer` read `.env` when it exists (`node --env-file-if-exists`).
+`npm run dev`, `npm start`, `npm run peer` and `npm run db:migrate` read `.env` when it exists
+(`--env-file-if-exists`).
 
-The Android emulator reaches the server at `ws://10.0.2.2:8080/ws`, which is the app's default `CHAT_RELAY_WS_URL`. For a phone on USB:
+The Android emulator reaches the server at `10.0.2.2:8080`. These are the app's defaults: `AUTH_API_BASE_URL=http://10.0.2.2:8080/`
+and `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws`. For a phone on USB:
 1. Run `adb reverse tcp:8080 tcp:8080`.
-2. Set `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` in the app's `local.properties`.
+2. Set `AUTH_API_BASE_URL=http://localhost:8080/` and `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` in the app's `local.properties`.
 
 The full step-by-step guide is in [docs/features/chat.md](../../docs/features/chat.md#testing-locally-with-the-relay-server).
+
+### With Postgres and Redis
+
+```sh
+docker compose up -d                       # postgres:17 and redis:7
+# then in .env:
+#   DATABASE_URL=postgres://chat:chat@localhost:5432/chat
+#   REDIS_URL=redis://localhost:6379
+#   JWT_SECRET=<openssl rand -base64 48>
+npm run db:migrate                         # schema + partitions; safe to run again
+npm run dev                                # Modes: db=postgres redis=redis jwt=jose ...
+REDIS_URL=redis://localhost:6379 npm test  # also runs the session tests against Redis
+```
+
+## Schema and partitions
+
+`migrations/001_init.sql` creates the tables and `npm run db:migrate` creates their hash partitions. The migration
+script is idempotent and holds an advisory lock, so concurrent deploys don't race. Partition counts can be changed
+when the tables are first created: `npm run db:migrate -- --messages 64 --room-members 32 --users 16 --rooms 16 --devices 16`.
+
+| Table | Partitioned by | Partitions | Notes |
+|---|---|---|---|
+| `users` | `HASH (id)` | 16 | UUIDv7 ids (time-ordered, so inserts stay index-friendly); `token_version` is bumped by "sign out everywhere" |
+| `user_emails` | none | — | Global unique email → user id. A unique index on a partitioned table must include the partition key, so email uniqueness lives here |
+| `rooms` | `HASH (room_id)` | 16 | `last_seq` is the room's latest message number |
+| `room_members` | `HASH (room_id)` | 32 | Fan-out reads members by room (one partition); "my rooms" uses a per-partition index on `user_id` |
+| `messages` | `HASH (room_id)` | 64 | PK `(room_id, seq)`; `UNIQUE (room_id, client_msg_id)` makes resends idempotent |
+| `devices` | `HASH (user_id)` | 16 | One row per signed-in install: push provider and token |
+
+Hash partitioning on `room_id` keeps a room's messages and members together, so the hot paths (send, fan-out, sync)
+each touch one partition. 64 message partitions put a few billion rows within reach before any single partition grows
+unwieldy. Changing a count later means a new table and a data copy, so the migration warns if existing partitions use
+a different modulus.
+
+## API
+
+All bodies are JSON. Errors are `{"error": {"code", "message"}}`, and a 429 carries `Retry-After`.
+
+| Route | Auth | |
+|---|---|---|
+| `POST /v1/auth/register` `{email, password, displayName, deviceId}`, optional `Idempotency-Key` header | — | 201 + token bundle; 409 `email_taken`. See [Retries](#retries-and-idempotency) for the key |
+| `POST /v1/auth/login` `{email, password, deviceId}` | — | Token bundle; 401 `invalid_credentials` (same answer and timing for unknown emails). Replaces any session this device already had |
+| `POST /v1/auth/refresh` `{refreshToken}` | — | A new pair; the old refresh token stops working. Reusing a rotated token revokes that session (401), except for a retry within the grace period |
+| `POST /v1/auth/logout` `{deviceId?}` | Bearer | Ends this session, removes the device's push token, closes its socket |
+| `POST /v1/auth/logout-all` | Bearer | Ends every session of the account; its access tokens stop working at once |
+| `GET /v1/auth/session` | Bearer | The session the token belongs to |
+| `GET /v1/me`, `PATCH /v1/me {displayName}` | Bearer | The account; a new display name is used for the next messages |
+| `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer | Where to push for this install (`fcm`, `hms`, `jpush`) |
+| `DELETE /v1/devices/:deviceId` | Bearer | |
+| `GET /healthz`, `GET /readyz` | — | Liveness; readiness and modes |
+| `GET /ws` (upgrade) | Bearer header, or `?access_token=` | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
+
+A token bundle is `{tokenType, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt, user, yelp}`, with times
+in epoch milliseconds. The access token lives 15 minutes (`ACCESS_TTL_S`) and the refresh token 30 days
+(`REFRESH_TTL_S`). `yelp` is `{apiKey, expiresAt}` when `YELP_API_KEY` is set, or null. Handing a third-party key to
+clients is a demo shortcut. In production, proxy Yelp through the server or mint short-lived credentials.
+
+Rate limits: 60 requests/min per IP overall; login 5/min per IP and email (and 20/min per IP); register 3/min per IP;
+refresh 10/min; WebSocket connects 30/min per IP; chat sends 20 per user and 200 per room every 10 s. An over-limit
+send is answered with an `error` frame (`rate_limited`, `retryAfterMs`) and the socket stays open. A client that
+floods frames is still disconnected (1008).
+
+### Retries and idempotency
+
+A request can succeed on the server while its response is lost (a timeout, a dropped connection, the app killed).
+The client then retries, and each endpoint is built so the retry does no harm:
+
+| Request | What a retry does |
+|---|---|
+| Chat `send` | Deduplicated by the message id: the retry is re-acked with the same seq, never stored twice |
+| `POST /v1/auth/refresh` | The just-rotated token is accepted again for `REFRESH_REUSE_GRACE_S` (60 s), as long as its successor was never used. The retry gets a fresh pair and the lost one is retired; showing the lost one later counts as reuse. Reuse after the successor was used, or after the grace period, still revokes the session |
+| `POST /v1/auth/register` | With an `Idempotency-Key` (8-128 of `A-Z a-z 0-9 - _`), a retry of the same request answers 201 with the account the first attempt created, after checking the password. The same key with other data is 422 `idempotency_key_reused`; while the first attempt still runs, 409 `request_in_progress`. A failed attempt frees the key. Keys are kept 10 minutes (Redis, else memory) and never store tokens. Without a key a retry is 409 `email_taken`, as before |
+| `POST /v1/auth/login` (and register) | One session per device and account: signing in again replaces the device's previous session, so retries don't pile up sessions |
+| `create` (WebSocket) | Re-creating a room you created answers `created: true`; only someone else's room is `created: false` |
+| `logout`, `DELETE /v1/devices/:id`, `PUT /v1/devices/:id`, `PATCH /v1/me` | Already idempotent |
+
+Room seq numbers can have gaps: a seq taken by an attempt that lost a race, or that failed to store, is never reused.
+Clients sync with `seq > cursor`, so a gap is harmless.
+
+## Environment
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `8080` | |
+| `DB_PATH` | `./data/chat.db` | SQLite file, used when `DATABASE_URL` is blank |
+| `DATABASE_URL`, `REDIS_URL` | blank | See the modes table |
+| `JWT_SECRET`, `JWT_ISSUER` | blank, `chat-relay` | |
+| `ACCESS_TTL_S`, `REFRESH_TTL_S` | `900`, `2592000` | |
+| `REFRESH_REUSE_GRACE_S` | `60` | How long a just-rotated refresh token may be sent again (a retry after a lost response). `0` turns it off |
+| `YELP_API_KEY` | blank | Sent to signed-in apps for the Business tab |
+| `AUTH_REQUIRED` | `true` | `false` restores the old anonymous mode (the user id comes from `hello`). SQLite only, never in production |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for the client IP behind a reverse proxy |
+| `SCRYPT_COST` | `32768` | scrypt N |
 
 ## Deploy
 
 ```sh
 docker build -t chat-relay .
-docker run -p 8080:8080 -v chat-data:/data --env-file .env chat-relay
+docker run --rm --env-file .env chat-relay node dist/db/migrate-cli.js   # once per schema change
+docker run -p 8080:8080 -v chat-data:/data --env-file .env -e NODE_ENV=production chat-relay
 ```
 
+`docker compose --profile relay up` does the same against the compose Postgres and Redis.
+
 Put it behind TLS (any reverse proxy or a platform that terminates HTTPS) and set the app's
-`CHAT_RELAY_WS_URL=wss://your-host/ws` in `local.properties`. The proxy must allow WebSocket upgrades and an idle
+`AUTH_API_BASE_URL=https://your-host/` and `CHAT_RELAY_WS_URL=wss://your-host/ws` in `local.properties`, and `TRUST_PROXY=true` on the server so rate limits see client IPs. The proxy must allow WebSocket upgrades and an idle
 timeout above the app's 20 s ping interval.
 
 **Mainland China:** FCM is not reachable from devices in mainland China; those Huawei phones use HMS Push Kit, which
@@ -61,8 +182,7 @@ through JPush, which routes each push through that brand's own channel; see
 
 ## Limitations
 
-- **No authentication.** A user is whatever `userId` the app says in `hello`, and rooms are public by design (the
-  name is the id). Fine for a demo or trusted group; add an auth token to `hello` before exposing it widely.
-- One device per user id (each app install generates its own id), one push token per user id.
-- A single process holds the online connections; to run several instances, put connections behind a shared pub/sub
-  (e.g. Redis) first.
+- Rooms are public by design (the name is the id): anyone signed in can find and join one.
+- A single process holds the online connections. Postgres, Redis sessions, rate limits and `seq` already work across
+  processes, but fan-out to sockets on other instances still needs a shared pub/sub (e.g. Redis) before you run several.
+- No email verification or password reset. A real deployment adds both, plus breached-password checks.

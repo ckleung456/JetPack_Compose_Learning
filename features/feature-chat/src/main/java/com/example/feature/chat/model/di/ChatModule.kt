@@ -1,10 +1,19 @@
 package com.example.feature.chat.model.di
 
+import com.example.auth.di.AuthenticatedClient
+import com.example.auth.mode.ModeChangeHook
+import com.example.auth.session.SignOutHook
 import com.example.feature.chat.BuildConfig
 import com.example.feature.chat.module.domain.ChatClock
 import com.example.feature.chat.module.domain.ChatRepository
 import com.example.feature.chat.module.domain.ChatRepositoryImpl
 import com.example.feature.chat.module.domain.ChatSyncHandler
+import com.example.feature.chat.module.local.ChatSignOutHook
+import com.example.feature.chat.module.local.ChatModeChangeHook
+import com.example.feature.chat.module.local.ChatProfileRepository
+import com.example.feature.chat.module.local.ModeAwareChatProfileRepository
+import com.example.feature.chat.module.local.NotificationPermissionRepository
+import com.example.feature.chat.module.local.NotificationPermissionRepositoryImpl
 import com.example.feature.chat.module.network.AppForegroundMonitor
 import com.example.feature.chat.module.network.ChatSocket
 import com.example.feature.chat.module.network.OkHttpChatSocket
@@ -47,11 +56,28 @@ abstract class ChatModule {
     @IntoSet
     abstract fun bindPushHandler(impl: ChatPushHandler): PushMessageHandler
 
+    /** Wipes chat data when the user signs out. */
+    @Binds
+    @IntoSet
+    abstract fun bindSignOutHook(impl: ChatSignOutHook): SignOutHook
+
+    @Binds
+    @IntoSet
+    abstract fun bindModeChangeHook(impl: ChatModeChangeHook): ModeChangeHook
+
+    @Binds
+    abstract fun bindProfiles(impl: ModeAwareChatProfileRepository): ChatProfileRepository
+
+    @Binds
+    abstract fun bindNotificationPermission(impl: NotificationPermissionRepositoryImpl): NotificationPermissionRepository
+
     companion object {
         @Provides
         @Singleton
-        fun provideSocket(): ChatSocket {
-            val client = OkHttpClient.Builder()
+        fun provideSocket(@AuthenticatedClient authenticated: OkHttpClient): ChatSocket {
+            // The authenticated client adds the access token to the WebSocket upgrade request and refreshes it on a 401,
+            // so the server knows who this is before the socket opens (protocol v2).
+            val client = authenticated.newBuilder()
                 // Detects a dead connection (e.g. after a network switch) instead of waiting for TCP to time out.
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build()

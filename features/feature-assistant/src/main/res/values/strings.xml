@@ -27,6 +27,7 @@
     <string name="assistant_opened_doordash">Opening DoorDash.</string>
     <string name="assistant_opened_business">Opening Business.</string>
     <string name="assistant_opened_videos">Opening Videos.</string>
+    <string name="assistant_opened_settings">Opening Settings.</string>
     <string name="assistant_went_back">Going back.</string>
 
     <!-- Default outcome messages, used when a feature doesn't give its own -->

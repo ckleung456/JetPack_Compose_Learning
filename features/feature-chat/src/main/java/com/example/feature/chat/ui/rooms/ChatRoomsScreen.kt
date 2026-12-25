@@ -1,7 +1,6 @@
 package com.example.feature.chat.ui.rooms
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,11 +35,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -52,12 +48,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.feature.chat.R
 import com.example.feature.chat.ui.components.ChatRoomsDialogHost
-import com.example.feature.chat.ui.components.ChatTestTags
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 import com.example.feature.chat.model.domain.ChatRoomUi
 import com.example.feature.chat.model.domain.RoomResultUi
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
@@ -80,6 +75,7 @@ fun ChatRoomsRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
@@ -88,28 +84,13 @@ fun ChatRoomsRoot(
             is ChatRoomsEvent.ShowMessage -> scope.launch {
                 snackbarHostState.showSnackbar(event.message.asString(context))
             }
+            ChatRoomsEvent.RequestNotificationPermission ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
         }
     }
-    RequestNotificationPermissionOnce()
-
     ChatRoomsScreen(state = state, onAction = viewModel::onAction, snackbarHostState = snackbarHostState)
-}
-
-/** Chat notifications need the runtime permission on Android 13+; ask the first time the chat opens. */
-@Composable
-private fun RequestNotificationPermissionOnce() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    val context = LocalContext.current
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted && !asked) {
-            asked = true
-            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
 }
 
 @Composable
@@ -132,11 +113,35 @@ fun ChatRoomsScreen(
                     ) {
                         Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.chat_search_rooms))
                     }
-                    IconButton(
-                        onClick = { onAction(ChatRoomsAction.OnEditNameClick) },
-                        modifier = Modifier.testTag(ChatTestTags.EDIT_NAME),
-                    ) {
-                        Icon(Icons.Outlined.Person, contentDescription = stringResource(R.string.chat_edit_name))
+                    Box {
+                        IconButton(
+                            onClick = { onAction(ChatRoomsAction.OnAccountMenuClick) },
+                            modifier = Modifier.testTag(ChatTestTags.ACCOUNT_MENU),
+                        ) {
+                            Icon(Icons.Outlined.Person, contentDescription = stringResource(R.string.chat_account_menu))
+                        }
+                        DropdownMenu(
+                            expanded = state.isAccountMenuOpen,
+                            onDismissRequest = { onAction(ChatRoomsAction.OnAccountMenuDismiss) },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.chat_edit_name)) },
+                                onClick = { onAction(ChatRoomsAction.OnEditNameClick) },
+                                modifier = Modifier.testTag(ChatTestTags.EDIT_NAME),
+                            )
+                            if (state.canSignOut) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_sign_out)) },
+                                    onClick = { onAction(ChatRoomsAction.OnSignOutClick(everywhere = false)) },
+                                    modifier = Modifier.testTag(ChatTestTags.SIGN_OUT),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_sign_out_everywhere)) },
+                                    onClick = { onAction(ChatRoomsAction.OnSignOutClick(everywhere = true)) },
+                                    modifier = Modifier.testTag(ChatTestTags.SIGN_OUT_EVERYWHERE),
+                                )
+                            }
+                        }
                     }
                 },
             )

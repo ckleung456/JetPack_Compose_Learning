@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +30,11 @@ import com.example.presentation.navigation.module.toEntries
 import com.example.presentation.AppNavigationBar
 import com.example.presentation.ImmersiveModeState
 import com.example.presentation.LocalImmersiveMode
+import com.example.presentation.LocalShellActions
+import com.example.presentation.ShellActions
+import com.example.feature.settings.api.SettingsRoute
+import com.example.feature.settings.module.navigation.SettingsNavEntries
+import com.example.feature.settings.module.navigation.settingsScreensList
 import com.example.feature.assistant.ui.AssistantOverlay
 import com.example.feature.chat.api.ChatRoute
 import com.example.feature.chat.module.navigation.ChatNavEntries
@@ -73,11 +79,21 @@ fun AppFeatureNavigation(
                     doordashScreensList() +
                     businessScreensList() +
                     videoScreensList() +
-                    chatScreensList()
+                    chatScreensList() +
+                    settingsScreensList()
         )
     )
     val navigator = remember {
         Navigator(navigationState)
+    }
+    // The screen on top of the current tab.
+    val currentRoute = navigationState.backStacks[navigationState.topLevelRoute]?.lastOrNull()
+    val currentRouteState = rememberUpdatedState(currentRoute)
+    // The gear in every AppTopBar opens Settings over the current tab.
+    val shellActions = remember(navigator) {
+        ShellActions(openSettings = {
+            if (currentRouteState.value != SettingsRoute.Settings) navigator.navigate(SettingsRoute.Settings)
+        })
     }
     var isAssistantOpen by rememberSaveable { mutableStateOf(false) }
     // A screen (e.g. fullscreen video in landscape) can ask the shell to hide its chrome.
@@ -86,10 +102,13 @@ fun AppFeatureNavigation(
     // The assistant asks the shell to change screens; the shell tells it which tab is showing.
     ObserveAsEvents(shellViewModel.navigationRequests) { request ->
         when (request) {
-            is NavigationRequest.To -> navigator.navigate(
-                request.destination.toNavKey(),
-                resetAtFront = request.popToRoot
-            )
+            is NavigationRequest.To -> {
+                val key = request.destination.toNavKey()
+                // Settings is a screen on top of the current tab, not a tab: don't stack a second copy.
+                if (key in topDestinations.keys || currentRouteState.value != key) {
+                    navigator.navigate(key, resetAtFront = request.popToRoot)
+                }
+            }
 
             NavigationRequest.Back -> navigator.goBack()
         }
@@ -106,13 +125,11 @@ fun AppFeatureNavigation(
     LaunchedEffect(navigationState.topLevelRoute) {
         shellViewModel.onTabChanged(navigationState.topLevelRoute.toAppDestination())
     }
-    // The screen on top of the current tab.
-    val currentRoute = navigationState.backStacks[navigationState.topLevelRoute]?.lastOrNull()
     LaunchedEffect(currentRoute) {
         shellViewModel.onRouteChanged(currentRoute)
     }
 
-    CompositionLocalProvider(LocalImmersiveMode provides immersiveMode) {
+    CompositionLocalProvider(LocalImmersiveMode provides immersiveMode, LocalShellActions provides shellActions) {
         Scaffold(
             modifier = modifier,
             contentWindowInsets = WindowInsets(
@@ -149,6 +166,7 @@ fun AppFeatureNavigation(
                             BusinessNavEntries(navigator = navigator)
                             VideoNavEntries()
                             ChatNavEntries(navigator = navigator)
+                            SettingsNavEntries(navigator = navigator)
                         }
                     )
                 )

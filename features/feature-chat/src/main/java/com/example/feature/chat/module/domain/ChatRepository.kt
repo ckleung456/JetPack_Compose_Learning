@@ -8,6 +8,7 @@ import com.example.feature.chat.model.domain.ChatRoom
 import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.network.ChatPushPayload
+import com.example.push.PushToken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -55,6 +56,10 @@ interface ChatSyncHandler {
     /** Applies server frames to the local store. Runs until cancelled. */
     suspend fun processIncoming()
 
-    /** Introduces this device on a new connection and catches up on missed messages. */
-    suspend fun onConnected(pushProvider: String?, pushToken: String?)
+    /**
+     * Introduces this device on a new connection and catches up on missed messages. With the server, push tokens are
+     * registered over REST by the auth feature (PUT /v1/devices); without it, [localPushToken] is sent on the socket
+     * (the anonymous v1 path), and this runs again when it changes.
+     */
+    suspend fun onConnected(localPushToken: PushToken? = null)
 }

@@ -131,49 +131,63 @@ fun VideoSettingsSheet(
     ) {
         Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             Text(stringResource(R.string.video_settings), style = MaterialTheme.typography.titleLarge)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp)
-                    .toggleable(value = autoplayEnabled, role = Role.Switch, onValueChange = onAutoplayChange)
-                    .testTag(VideoTestTags.SETTINGS_AUTOPLAY_SWITCH),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.video_settings_autoplay), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(R.string.video_settings_autoplay_description),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = autoplayEnabled, onCheckedChange = null)
+            VideoSettingsContent(autoplayEnabled, engineType, onAutoplayChange, onEngineSelect)
+        }
+    }
+}
+
+/** The video settings controls, shared by the feed's sheet and Settings › Videos. */
+@Composable
+fun VideoSettingsContent(
+    autoplayEnabled: Boolean,
+    engineType: PlaybackEngineType,
+    onAutoplayChange: (Boolean) -> Unit,
+    onEngineSelect: (PlaybackEngineType) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp)
+                .toggleable(value = autoplayEnabled, role = Role.Switch, onValueChange = onAutoplayChange)
+                .testTag(VideoTestTags.SETTINGS_AUTOPLAY_SWITCH),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.video_settings_autoplay), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.video_settings_autoplay_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            HorizontalDivider()
-            Text(
-                stringResource(R.string.video_settings_engine),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-            )
-            Column(Modifier.selectableGroup()) {
-                PlaybackEngineType.entries.forEach { type ->
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(selected = type == engineType, role = Role.RadioButton, onClick = { onEngineSelect(type) })
-                            .padding(vertical = 8.dp)
-                            .testTag(VideoTestTags.ENGINE_OPTION_PREFIX + type.name),
-                    ) {
-                        RadioButton(selected = type == engineType, onClick = null)
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text(stringResource(type.title()), style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                stringResource(type.description()),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+            Switch(checked = autoplayEnabled, onCheckedChange = null)
+        }
+        HorizontalDivider()
+        Text(
+            stringResource(R.string.video_settings_engine),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+        )
+        Column(Modifier.selectableGroup()) {
+            PlaybackEngineType.entries.forEach { type ->
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(selected = type == engineType, role = Role.RadioButton, onClick = { onEngineSelect(type) })
+                        .padding(vertical = 8.dp)
+                        .testTag(VideoTestTags.ENGINE_OPTION_PREFIX + type.name),
+                ) {
+                    RadioButton(selected = type == engineType, onClick = null)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(stringResource(type.title()), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(type.description()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

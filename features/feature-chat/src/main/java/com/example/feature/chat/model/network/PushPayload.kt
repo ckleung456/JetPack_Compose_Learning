@@ -12,8 +12,10 @@ data class ChatPushPayload(
     val senderName: String,
     val text: String,
     val sentAt: Long,
+    /** Absent from servers before protocol v2. */
+    val seq: Long? = null,
 ) {
-    fun toFrame() = ServerFrame.Msg(id, roomId, roomName, senderId, senderName, text, sentAt)
+    fun toFrame() = ServerFrame.Msg(id, roomId, roomName, senderId, senderName, text, sentAt, seq)
 
     companion object {
         const val TYPE = "chat_msg"
@@ -31,6 +33,7 @@ data class ChatPushPayload(
                 senderName = data["senderName"].orEmpty(),
                 text = data["text"] ?: return null,
                 sentAt = data["sentAt"]?.toLongOrNull() ?: return null,
+                seq = data["seq"]?.toLongOrNull(),
             )
         }
     }

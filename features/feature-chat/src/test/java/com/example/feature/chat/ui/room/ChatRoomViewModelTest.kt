@@ -36,12 +36,12 @@ class ChatRoomViewModelTest {
     private fun TestScope.viewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()) = ChatRoomViewModel(
         roomId = "hiking",
         savedStateHandle = savedStateHandle,
-        observeRoom = ObserveRoomUseCase(repository),
-        observeMessages = ObserveMessagesUseCase(repository, testClock),
-        observeConnection = ObserveConnectionUseCase(repository),
-        sendMessage = SendMessageUseCase(repository),
-        resendMessage = ResendMessageUseCase(repository),
-        markRoomRead = MarkRoomReadUseCase(repository, notifier),
+        observeRoomUseCase = ObserveRoomUseCase(repository),
+        observeMessagesUseCase = ObserveMessagesUseCase(repository, testClock),
+        connectionUseCase = ObserveConnectionUseCase(repository),
+        sendMessageUseCase = SendMessageUseCase(repository),
+        resendMessageUseCase = ResendMessageUseCase(repository),
+        markRoomReadUseCase = MarkRoomReadUseCase(repository, notifier),
     ).also { vm -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} } }
 
     @Test

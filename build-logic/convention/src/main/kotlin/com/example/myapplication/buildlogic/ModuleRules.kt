@@ -25,6 +25,7 @@ internal object ModuleRules {
         ":core:push" to 2,
         ":core:presentation" to 2,
         ":core:location" to 2,
+        ":core:auth" to 2,
     )
 
     private const val APP = ":app"

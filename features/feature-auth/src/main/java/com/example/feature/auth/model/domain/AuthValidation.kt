@@ -1,0 +1,32 @@
+package com.example.feature.auth.model.domain
+
+import com.example.auth.model.AuthField
+
+/** Client-side checks, matching the server's (server/chat-relay/src/http/routes/validation.ts). */
+object AuthValidation {
+    const val MIN_PASSWORD_LENGTH = 8
+    const val MAX_PASSWORD_LENGTH = 128
+    const val MAX_DISPLAY_NAME_LENGTH = 24
+    private const val MAX_EMAIL_LENGTH = 254
+
+    // Shape only (something@something.tld); whether it exists is for a verification email to tell.
+    private val EMAIL = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+
+    fun normalizeEmail(raw: String): String = raw.trim().lowercase()
+
+    fun isValidEmail(email: String) = email.length <= MAX_EMAIL_LENGTH && EMAIL.matches(email)
+
+    fun isValidPassword(password: String) = password.length in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH
+
+    fun cleanDisplayName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
+
+    fun isValidDisplayName(name: String) = name.isNotEmpty() && name.length <= MAX_DISPLAY_NAME_LENGTH
+
+    /** The first field that is invalid for registration, or null. */
+    fun firstInvalid(email: String, password: String, displayName: String): AuthField? = when {
+        !isValidDisplayName(displayName) -> AuthField.DISPLAY_NAME
+        !isValidEmail(email) -> AuthField.EMAIL
+        !isValidPassword(password) -> AuthField.PASSWORD
+        else -> null
+    }
+}

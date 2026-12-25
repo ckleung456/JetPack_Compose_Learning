@@ -5,7 +5,10 @@ import com.example.feature.chat.model.domain.RoomResultUi
 sealed interface ChatRoomsAction {
     data object OnBackClick : ChatRoomsAction
     data object OnCreateClick : ChatRoomsAction
+    data object OnAccountMenuClick : ChatRoomsAction
+    data object OnAccountMenuDismiss : ChatRoomsAction
     data object OnEditNameClick : ChatRoomsAction
+    data class OnSignOutClick(val everywhere: Boolean) : ChatRoomsAction
     data class OnDialogInputChange(val text: String) : ChatRoomsAction
     data object OnDialogConfirm : ChatRoomsAction
     data object OnDialogDismiss : ChatRoomsAction

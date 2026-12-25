@@ -4,6 +4,7 @@ import com.example.domain.EmptyResult
 import com.example.domain.Result
 import com.example.feature.chat.model.di.ChatScope
 import com.example.feature.chat.model.domain.ChatError
+import com.example.push.PushToken
 import com.example.feature.chat.model.domain.ChatMessage
 import com.example.feature.chat.model.domain.ChatRoom
 import com.example.feature.chat.model.domain.ConnectionState
@@ -113,7 +114,7 @@ class ChatRepositoryImpl @Inject constructor(
             id = UUID.randomUUID().toString(),
             roomId = roomId,
             senderId = profile.userId,
-            senderName = profile.displayName.orEmpty(),
+            senderName = profile.displayName,
             text = body,
             sentAt = clock.now(),
             isMine = true,
@@ -177,8 +178,12 @@ class ChatRepositoryImpl @Inject constructor(
             when (frame) {
                 is ServerFrame.Msg -> storeIncoming(frame)
                 is ServerFrame.Ack -> {
-                    dao.updateStatusAndTime(frame.id, MessageStatus.SENT, frame.sentAt)
+                    dao.updateStatusAndTime(frame.id, MessageStatus.SENT, frame.sentAt, frame.seq)
                     dao.getMessage(frame.id)?.let { dao.updateLastMessage(it.roomId, frame.sentAt, it.text) }
+                }
+                // Over the per-user or per-room send limit: offer a resend now rather than after the ack timeout.
+                is ServerFrame.Error -> if (frame.code == ServerFrame.Error.CODE_RATE_LIMITED && frame.id != null) {
+                    markFailed(frame.id)
                 }
                 else -> Unit // replies to requests are picked up by ChatRemoteDataSource.request
             }
@@ -191,26 +196,36 @@ class ChatRepositoryImpl @Inject constructor(
         val entity = frame.toEntity(profiles.current().userId)
         if (dao.insertMessageAndTouchRoom(entity)) return entity
         // Our own message coming back (e.g. in a sync) after its ack was lost: it did reach the server.
-        if (entity.isMine) dao.updateStatusAndTime(entity.id, MessageStatus.SENT, entity.sentAt)
+        if (entity.isMine) dao.updateStatusAndTime(entity.id, MessageStatus.SENT, entity.sentAt, entity.seq)
         return null
     }
 
-    override suspend fun onConnected(pushProvider: String?, pushToken: String?) {
+    override suspend fun onConnected(localPushToken: PushToken?) {
         val profile = profiles.current()
         val rooms = dao.getRooms()
         remote.send(
             ClientFrame.Hello(
                 userId = profile.userId,
-                name = profile.displayName.orEmpty(),
+                name = profile.displayName,
                 rooms = rooms.map { it.toDto() },
             )
         )
-        if (pushProvider != null && pushToken != null) {
-            remote.send(ClientFrame.RegisterPush(provider = pushProvider, token = pushToken))
+        if (localPushToken != null) {
+            remote.send(ClientFrame.RegisterPush(provider = localPushToken.type.wireName, token = localPushToken.token))
         }
         if (rooms.isNotEmpty()) {
             remote.send(
-                ClientFrame.Sync(rooms.map { SyncCursor(it.roomId, since = dao.latestServerTime(it.roomId) ?: 0) })
+                ClientFrame.Sync(
+                    rooms.map {
+                        // By seq when we have one; by time for rooms whose messages all predate sequence numbers.
+                        val seq = dao.latestSeq(it.roomId)
+                        SyncCursor(
+                            roomId = it.roomId,
+                            since = if (seq == null) dao.latestServerTime(it.roomId) ?: 0 else null,
+                            sinceSeq = seq,
+                        )
+                    }
+                )
             )
         }
     }

@@ -24,11 +24,10 @@
     <!-- Dialogs -->
     <string name="chat_name_title">Your name</string>
     <string name="chat_name_message">Others see this name next to your messages.</string>
-    <string name="chat_name_required_message">Choose a name to chat with. Others see it next to your messages.</string>
     <string name="chat_name_label">Name</string>
+    <string name="chat_leave">Leave chat</string>
     <string name="chat_save">Save</string>
     <string name="chat_cancel">Cancel</string>
-    <string name="chat_not_now">Not now</string>
     <string name="chat_create_title">New room</string>
     <string name="chat_create_message">The room name is also its ID: anyone who searches for it can join.</string>
     <string name="chat_room_name_label">Room name</string>
@@ -54,6 +53,15 @@
     <string name="chat_error_invalid_room_name">Room names need 1 to 40 characters.</string>
     <string name="chat_error_invalid_name">Names need 1 to 24 characters.</string>
     <string name="chat_error_generic">Something went wrong. Try again.</string>
+    <string name="chat_error_rate_limited">Too many tries. Wait a moment and try again.</string>
+    <string name="chat_message_rate_limited">You’re sending too fast. Tap the message to resend.</string>
+    <string name="chat_account_menu">Account</string>
+    <string name="chat_sign_out">Sign out</string>
+    <string name="chat_sign_out_everywhere">Sign out of all devices</string>
+    <string name="chat_sign_out_title">Sign out?</string>
+    <string name="chat_sign_out_message">Chats on this device are removed. They come back from the server when you sign in again.</string>
+    <string name="chat_sign_out_everywhere_title">Sign out of all devices?</string>
+    <string name="chat_sign_out_everywhere_message">Every device signed in to your account, including this one, is signed out.</string>
 
     <!-- Notifications -->
     <string name="chat_notification_channel">Chat messages</string>

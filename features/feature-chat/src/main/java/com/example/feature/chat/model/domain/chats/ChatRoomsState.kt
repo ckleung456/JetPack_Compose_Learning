@@ -10,7 +10,10 @@ data class ChatRoomsState(
     val rooms: ImmutableList<ChatRoomUi> = persistentListOf(),
     val isLoaded: Boolean = false,
     val isOnline: Boolean = false,
-    val displayName: String? = null,
+    val displayName: String = "",
+    // Sign-out items in the account menu: only for an account (server mode).
+    val canSignOut: Boolean = false,
+    val isAccountMenuOpen: Boolean = false,
     val dialog: ChatRoomsDialog? = null,
     val menuRoomId: String? = null,
     val search: RoomSearchState = RoomSearchState(),

@@ -22,6 +22,7 @@ internal object SynonymLexicon {
     const val RESTAURANT = "restaurant"
     const val COUNTRY = "country"
     const val VIDEO = "video"
+    const val SETTINGS = "settings"
 
     private val groups: Map<String, Set<String>> = mapOf(
         OPEN to setOf("open", "show", "go", "goto", "navigate", "take", "launch", "switch", "display", "view", "visit", "bring", "see", "jump", "play", "watch"),
@@ -39,6 +40,7 @@ internal object SynonymLexicon {
         RESTAURANT to setOf("restaurant", "restaurants", "doordash", "eatery", "eateries", "food", "delivery", "diner"),
         COUNTRY to setOf("country", "countries", "nation", "nations"),
         VIDEO to setOf("video", "videos", "clip", "clips", "reel", "reels", "shorts", "feed", "tiktok", "movie", "movies"),
+        SETTINGS to setOf("settings", "setting", "preferences", "preference", "options", "config", "configuration"),
     )
 
     private val canonicalBySurface: Map<String, String> =

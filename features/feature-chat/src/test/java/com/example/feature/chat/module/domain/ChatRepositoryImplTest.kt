@@ -6,14 +6,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.domain.Result
 import com.example.feature.chat.ChatTestDatabase
 import com.example.feature.chat.FakeChatSocket
-import com.example.feature.chat.FakePreferencesDataStore
+import com.example.feature.chat.FakeAccount
+import com.example.feature.chat.ProfileGraph
+import com.example.feature.chat.module.local.ChatProfileRepository
+import com.example.auth.mode.AppMode
+import com.example.push.PushToken
+import com.example.push.PushType
 import com.example.feature.chat.model.domain.ChatError
 import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.model.domain.MessageStatus
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.network.ChatPushPayload
 import com.example.feature.chat.model.network.ClientFrame
-import com.example.feature.chat.module.local.ChatProfileRepository
+import com.example.feature.chat.model.network.SyncCursor
 import com.example.feature.chat.module.network.ChatProtocol
 import com.example.feature.chat.module.network.ChatRemoteDataSource
 import kotlinx.coroutines.CoroutineStart
@@ -44,13 +49,14 @@ class ChatRepositoryImplTest {
         .build()
     private val dao = db.chatDao()
     private val socket = FakeChatSocket().apply { state.value = ConnectionState.CONNECTED }
-    private val profiles = ChatProfileRepository(FakePreferencesDataStore())
+    private val account = FakeAccount()
+    private val profiles = ProfileGraph(account = account).profiles
     private var now = 1_000L
 
     @After
     fun tearDown() = db.close()
 
-    private fun TestScope.repository(): ChatRepositoryImpl {
+    private fun TestScope.repository(profiles: ChatProfileRepository = this@ChatRepositoryImplTest.profiles): ChatRepositoryImpl {
         val repo = ChatRepositoryImpl(
             dao = dao,
             remote = ChatRemoteDataSource(socket, ChatProtocol()),
@@ -66,8 +72,16 @@ class ChatRepositoryImplTest {
     private suspend fun ChatRepositoryImpl.joined(roomId: String = "hiking") =
         joinRoom(RoomSummary(roomId, roomId.replaceFirstChar { it.uppercase() }))
 
-    private fun msgJson(id: String, roomId: String = "hiking", sender: String = "alex", sentAt: Long = 2_000) =
-        """{"type":"msg","id":"$id","roomId":"$roomId","roomName":"Hiking","senderId":"$sender","senderName":"Alex","text":"hello $id","sentAt":$sentAt}"""
+    private fun msgJson(
+        id: String,
+        roomId: String = "hiking",
+        sender: String = "alex",
+        sentAt: Long = 2_000,
+        seq: Long? = null,
+    ): String {
+        val seqField = seq?.let { ""","seq":$it""" }.orEmpty()
+        return """{"type":"msg","id":"$id","roomId":"$roomId","roomName":"Hiking","senderId":"$sender","senderName":"Alex","text":"hello $id","sentAt":$sentAt$seqField}"""
+    }
 
     @Test
     fun `a sent message is SENDING until the server acks it`() = runTest {
@@ -203,19 +217,87 @@ class ChatRepositoryImplTest {
     }
 
     @Test
-    fun `on connect it says hello with its rooms, registers push and syncs`() = runTest {
+    fun `on connect it says hello with its rooms and syncs by time when no message has a seq`() = runTest {
         val repo = repository()
         repo.joined()
         socket.receive(msgJson("m1", sentAt = 4_000))
         socket.sent.clear()
 
-        repo.onConnected(pushProvider = "hms", pushToken = "tok")
+        repo.onConnected()
 
         val frames = socket.sentFrames()
         val hello = frames[0] as ClientFrame.Hello
         assertEquals(listOf("hiking"), hello.rooms.map { it.roomId })
-        assertEquals(ClientFrame.RegisterPush("hms", "tok"), frames[1])
-        assertEquals(4_000L, (frames[2] as ClientFrame.Sync).rooms.single().since)
+        assertEquals("Sam", hello.name)
+        // With the server, push tokens go over REST (DeviceRegistrar), not on the socket.
+        assertEquals(2, frames.size)
+        assertEquals(SyncCursor("hiking", since = 4_000L), (frames[1] as ClientFrame.Sync).rooms.single())
+    }
+
+    @Test
+    fun `without the server, on connect it says hello with the local identity and registers the push token`() = runTest {
+        val graph = ProfileGraph(mode = AppMode.LOCAL)
+        graph.local.setDisplayName("Robin")
+        val repo = repository(graph.profiles)
+        socket.sent.clear()
+
+        repo.onConnected(PushToken(PushType.FCM, "fcm-token"))
+
+        val frames = socket.sentFrames()
+        val hello = frames[0] as ClientFrame.Hello
+        assertEquals(graph.local.profile.first().userId, hello.userId)
+        assertEquals("Robin", hello.name)
+        assertEquals(ClientFrame.RegisterPush(provider = "fcm", token = "fcm-token"), frames[1])
+    }
+
+    @Test
+    fun `on connect it syncs after the highest seq`() = runTest {
+        val repo = repository()
+        repo.joined()
+        socket.receive(msgJson("m1", seq = 7))
+        socket.receive(msgJson("m2", seq = 9))
+        socket.sent.clear()
+
+        repo.onConnected()
+
+        assertEquals(SyncCursor("hiking", sinceSeq = 9L), (socket.sentFrames()[1] as ClientFrame.Sync).rooms.single())
+    }
+
+    @Test
+    fun `messages are ordered by seq, with ones still sending newest`() = runTest {
+        val repo = repository()
+        repo.joined()
+        // Arrives out of order, and with server times that disagree with the seq.
+        socket.receive(msgJson("b", seq = 2, sentAt = 1_000))
+        socket.receive(msgJson("a", seq = 1, sentAt = 5_000))
+        repo.sendMessage("hiking", "pending")
+
+        val texts = repo.observeMessages("hiking").first().map { it.text }
+        assertEquals(listOf("pending", "hello b", "hello a"), texts)
+    }
+
+    @Test
+    fun `an ack stores the seq the server gave the message`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.sendMessage("hiking", "hi")
+        val id = (socket.sentFrames().last() as ClientFrame.Send).id
+
+        socket.receive("""{"type":"ack","id":"$id","sentAt":3000,"seq":12}""")
+
+        assertEquals(12L, dao.getMessage(id)?.seq)
+    }
+
+    @Test
+    fun `a rate-limited send is marked failed at once`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.sendMessage("hiking", "hi")
+        val id = (socket.sentFrames().last() as ClientFrame.Send).id
+
+        socket.receive("""{"type":"error","id":"$id","code":"rate_limited","retryAfterMs":4000}""")
+
+        assertEquals(MessageStatus.FAILED, dao.getMessage(id)?.status)
     }
 
     @Test

@@ -1,11 +1,16 @@
 package com.example.feature.chat.module.network
 
+import com.example.auth.model.SessionState
+import com.example.auth.mode.AppMode
+import com.example.feature.chat.FakeAppMode
+import com.example.push.PushToken
+import com.example.push.PushTokenRepository
+import com.example.push.PushType
+import com.example.feature.chat.FakeAccount
 import com.example.feature.chat.FakeChatSocket
 import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.module.domain.ChatSyncHandler
 import com.example.network.connectivity.NetworkMonitor
-import com.example.push.PushTokenRepository
-import com.example.push.PushType
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -22,13 +27,17 @@ class ChatConnectionManagerTest {
     private val socket = FakeChatSocket()
     private val foreground = MutableStateFlow(true)
     private val online = MutableStateFlow(true)
-    private val tokens = PushTokenRepository()
-    private val connectedCalls = mutableListOf<Pair<String?, String?>>()
+    private val account = FakeAccount()
+    private val modes = FakeAppMode(AppMode.SERVER)
+    private val pushTokens = PushTokenRepository()
+    private var connectedCalls = 0
+    private val pushTokensSent = mutableListOf<PushToken?>()
 
     private val sync = object : ChatSyncHandler {
         override suspend fun processIncoming() = awaitCancellation()
-        override suspend fun onConnected(pushProvider: String?, pushToken: String?) {
-            connectedCalls += pushProvider to pushToken
+        override suspend fun onConnected(localPushToken: PushToken?) {
+            connectedCalls++
+            pushTokensSent += localPushToken
         }
     }
 
@@ -37,26 +46,78 @@ class ChatConnectionManagerTest {
         sync = sync,
         foreground = object : AppForegroundMonitor { override val isForeground = foreground },
         network = object : NetworkMonitor { override val isOnline = online },
-        pushTokens = tokens,
+        sessions = account,
+        modes = modes,
+        pushTokens = pushTokens,
         scope = backgroundScope,
     ).start().also { runCurrent() }
 
     @Test
-    fun `connects in the foreground and introduces the device with its push token`() = runTest {
-        tokens.onNewToken(PushType.FCM, "tok")
+    fun `connects in the foreground and introduces the device`() = runTest {
         start()
 
         assertEquals(ConnectionState.CONNECTED, socket.state.value)
-        assertEquals(listOf<Pair<String?, String?>>("fcm" to "tok"), connectedCalls)
+        assertEquals(1, connectedCalls)
     }
 
     @Test
-    fun `re-registers when the push token changes while connected`() = runTest {
+    fun `does not connect while signed out`() = runTest {
+        account.state.value = SessionState.SignedOut
         start()
-        tokens.onNewToken(PushType.HMS, "new")
+        advanceTimeBy(ChatConnectionManager.BACKGROUND_GRACE_MS * 2)
+
+        assertEquals(0, socket.connectCalls)
+    }
+
+    @Test
+    fun `without the server it connects with nobody signed in, and resends a new push token`() = runTest {
+        modes.state.value = AppMode.LOCAL
+        account.state.value = SessionState.SignedOut
+        start()
+        assertEquals(ConnectionState.CONNECTED, socket.state.value)
+
+        pushTokens.onNewToken(PushType.FCM, "fcm-token")
         runCurrent()
 
-        assertEquals("hms" to "new", connectedCalls.last())
+        assertEquals(listOf(null, PushToken(PushType.FCM, "fcm-token")), pushTokensSent)
+    }
+
+    @Test
+    fun `with the server it never sends the push token on the socket`() = runTest {
+        pushTokens.onNewToken(PushType.FCM, "fcm-token")
+        start()
+
+        assertEquals(listOf<PushToken?>(null), pushTokensSent)
+    }
+
+    @Test
+    fun `does not connect before a mode is chosen`() = runTest {
+        modes.state.value = AppMode.UNSET
+        start()
+        advanceTimeBy(ChatConnectionManager.BACKGROUND_GRACE_MS * 2)
+
+        assertEquals(0, socket.connectCalls)
+    }
+
+    @Test
+    fun `signing out disconnects at once, without the grace period`() = runTest {
+        start()
+        account.state.value = SessionState.SignedOut
+        runCurrent()
+
+        assertEquals(ConnectionState.DISCONNECTED, socket.state.value)
+    }
+
+    @Test
+    fun `reconnects after the server closes the socket for an expired token`() = runTest {
+        start()
+        // A 4401 close looks like any drop to the manager; the next connect carries a refreshed token.
+        socket.state.value = ConnectionState.DISCONNECTED
+        runCurrent()
+        advanceTimeBy(ChatConnectionManager.backoffMs(0, Random(0)).coerceAtLeast(1_300) + 1)
+
+        assertEquals(ConnectionState.CONNECTED, socket.state.value)
+        assertEquals(2, connectedCalls)
     }
 
     @Test

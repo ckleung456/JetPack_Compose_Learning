@@ -1,4 +1,4 @@
-import type { Device } from "./store.js";
+import type { Device } from "./store/types.js";
 import type { MsgFrame } from "./protocol.js";
 
 /** Sends data-only pushes. Returns the tokens the push service says are no longer valid, to forget them. */
@@ -21,6 +21,7 @@ export function pushData(m: MsgFrame, maxText = 1000): Record<string, string> {
     senderName: m.senderName,
     text: truncate(m.text, maxText),
     sentAt: String(m.sentAt),
+    seq: String(m.seq),
   };
 }
 

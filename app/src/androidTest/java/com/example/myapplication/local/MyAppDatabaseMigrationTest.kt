@@ -37,6 +37,40 @@ class MyAppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate3To4_addsSeqAndClearsAnonymousChat() {
+        helper.createDatabase(DB, 3).use { db ->
+            db.execSQL("INSERT INTO RestaurantLikedDb (id, Liked_Status) VALUES (7, 1)")
+            db.execSQL(
+                "INSERT INTO chat_rooms (roomId, roomName, joinedAt, lastReadAt) VALUES ('hiking', 'Hiking', 1, 0)"
+            )
+            db.execSQL(
+                "INSERT INTO chat_messages (id, roomId, senderId, senderName, text, sentAt, isMine, status) " +
+                    "VALUES ('m1', 'hiking', 'old-install-id', 'Sam', 'hi', 1, 1, 'SENT')"
+            )
+        }
+
+        // Validates the migrated schema against the exported 4.json.
+        val db = helper.runMigrationsAndValidate(DB, 4, true, MyAppDatabase.MIGRATION_3_4)
+
+        db.query("SELECT COUNT(*) FROM RestaurantLikedDb").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(1, cursor.getInt(0))
+        }
+        db.query("SELECT (SELECT COUNT(*) FROM chat_rooms) + (SELECT COUNT(*) FROM chat_messages)").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(0, cursor.getInt(0))
+        }
+        db.execSQL(
+            "INSERT INTO chat_messages (id, roomId, senderId, senderName, text, sentAt, isMine, status, seq) " +
+                "VALUES ('m2', 'hiking', 'u1', 'Sam', 'hi', 2, 1, 'SENT', 5)"
+        )
+        db.query("SELECT seq FROM chat_messages WHERE id = 'm2'").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(5L, cursor.getLong(0))
+        }
+    }
+
     private companion object {
         const val DB = "migration-test"
     }

@@ -2,13 +2,14 @@
 
 [← Back to README](../../README.md)
 
-A second floating button, above the assistant's, opens the chat. Users pick a display name, then create, search for and join rooms by name, and chat with anyone else in the room on another device. The button shows the number of unread messages across all rooms; the badge goes away once everything is read.
+A second floating button, above the assistant's, opens the chat. With the server, users are signed in to their account (see [Auth](auth.md)) and chat under the display name they chose when registering. Without it, chat works as it did before accounts: see [Without the server](#without-the-server). They create, search for and join rooms by name, and chat with anyone else in the room on another device. The button shows the number of unread messages across all rooms; the badge goes away once everything is read.
 
-**To try it on your computer**, see [Testing locally with the relay server](#testing-locally-with-the-relay-server). It takes three commands and needs no accounts.
+**To try it on your computer**, see [Testing locally with the relay server](#testing-locally-with-the-relay-server). It takes three commands and no third-party accounts: you register an account in the app against your local server.
 
 | What | How it behaves |
 | --- | --- |
-| Your name | Asked for the first time the chat opens; change it with the person icon. Others see it next to your messages. Each install also gets a random user id that marks "your" messages. |
+| Your name | With the server, the account's display name, chosen at registration. Without it, a name asked for the first time chat opens (required: leaving the prompt leaves chat). Change it from the person icon → **Edit name** (`PATCH /v1/me`); the new name shows everywhere in the app and on every device. Others see it next to your messages. The account id marks "your" messages, so they stay yours on every device you sign in on. |
+| Sign out | Server mode only. The person icon → **Sign out** (this device) or **Sign out of all devices** (every session of the account ends; the other devices land on the sign-in screen at their next request or reconnect). Signing out deletes the chat rooms and messages stored on this device; they come back from the server after you sign in again and rejoin. |
 | Room list | Joined rooms, most recently active first, with the last message, its time and an unread badge. Long-press a room → **Delete** → confirm. Deleting leaves the room and removes it and its messages from this device only. |
 | New room | The name is the room's id ("Hiking Club", " hiking  club" and "HIKING CLUB" are the same room). If the name is taken, you're asked whether to join that room instead. |
 | Search | Searches room names on the server as you type (joined rooms are marked **Open**, others **Join**). Offline, it shows matching rooms you've joined. |
@@ -18,7 +19,7 @@ A second floating button, above the assistant's, opens the chat. Users pick a di
 
 ## Why there is a relay server
 
-`server/chat-relay` is a small Node service that hosts the WebSocket, stores rooms/members/recent messages in SQLite, answers search and "name taken" authoritatively, and sends FCM/HMS pushes to members who have no open connection. See [server/chat-relay/README.md](../../server/chat-relay/README.md).
+`server/chat-relay` is a small Node service. It signs accounts in, hosts the WebSocket (opened with the account's access token), stores rooms, members and messages, numbers each room's messages, answers search and "name taken" authoritatively, and sends FCM/HMS/JPush pushes to every device of members who have no open connection. It uses Postgres and Redis when they are configured and SQLite and memory otherwise. See [server/chat-relay/README.md](../../server/chat-relay/README.md).
 
 ## How it fits together
 
@@ -44,8 +45,10 @@ ChatFab ──▶ ChatRoute.Rooms ──▶ ChatRoute.Room(id)          (Nav3 sc
     - search skips the server for a blank query, and offline it succeeds with the matching joined rooms plus the reason;
     - display names are validated (`InvalidDisplayName`);
     - marking read and deleting also clear the room's notification.
-- **Protocol**: JSON frames with a `type` (`hello`, `join`, `leave`, `send`/`ack`, `msg`, `search`, `create`, `sync`, `register_push`). Defined in `ChatFrames.kt` and `server/chat-relay/src/protocol.ts`. Unknown types and fields are ignored by both sides.
-- **Delivery**: a sent message is stored locally as `SENDING` with a client-made id, becomes `SENT` with the server's time on `ack`, and `FAILED` otherwise. The same id dedupes a message arriving via socket, sync and push. Server times are strictly increasing, so each room's newest one is its sync cursor.
+- **Protocol (v2)**: JSON frames with a `type` (`hello`, `join`, `leave`, `send`/`ack`, `msg`, `search`, `create`, `sync`, `error`). Defined in `ChatFrames.kt` and `server/chat-relay/src/protocol.ts`. Unknown types and fields are ignored by both sides.
+- **Authentication**: the socket is opened with the `@AuthenticatedClient` from `core:auth`, so the upgrade request carries `Authorization: Bearer <access token>` and a 401 there is refreshed and retried. The server takes the user id and name from the token, not from `hello`. When the token expires the server closes the socket with code 4401; `ChatConnectionManager` reconnects as after any drop, and the interceptor refreshes the token first. The manager connects only while someone is signed in (or always, without the server), and signing out or switching mode disconnects at once. Push tokens are registered over REST (`PUT /v1/devices/{deviceId}`, by `DeviceRegistrar` in `feature-auth`), not on the socket.
+- **Delivery**: a sent message is stored locally as `SENDING` with a client-made id. On `ack` it becomes `SENT` with the server's time and `seq`; otherwise it becomes `FAILED`. A send over the server's rate limit is answered with a `rate_limited` error and marked `FAILED` at once, so it can be resent. The same id dedupes a message arriving via socket, sync and push.
+- **Order and sync**: the server gives each message a per-room sequence number (`seq`: Redis `INCR`, persisted in the database). Rooms show messages by `seq`, with messages still being sent newest. On reconnect the app asks for each room's messages after its highest `seq` (`sinceSeq`). A room with no numbered messages yet syncs by server time instead.
 - **Notification taps**: `MainActivity` reads the room id extra (`ChatDeepLink.EXTRA_ROOM_ID`) from the launch intent and from `onNewIntent`, and hands it to `AppShellViewModel`. The view model turns it into back-stack steps, based on the screen the shell last reported:
   - from a tab screen, the room list and then the room, so Back leads to the list;
   - from the room list, just the room;
@@ -54,7 +57,7 @@ ChatFab ──▶ ChatRoute.Rooms ──▶ ChatRoute.Room(id)          (Nav3 sc
 
   `AppFeatureNavigation` runs the steps. A room that isn't on the device closes itself with "room not found".
 - **Membership**: every connection starts with `hello` carrying the full list of joined rooms, which replaces the server's list, so a room deleted while offline stops getting messages and pushes.
-- **Storage**: entities and the DAO live in `feature-chat`; the app's `MyAppDatabase` (version 3) includes them with a written `MIGRATION_2_3`, so liked restaurants survive the upgrade.
+- **Storage**: entities and the DAO live in `feature-chat`. The app's `MyAppDatabase` (version 4) includes them with written migrations, so liked restaurants survive upgrades. `MIGRATION_3_4` adds `seq` and clears the chat tables, because rows from before accounts belong to an anonymous install id that no account owns. `ChatSignOutHook` clears them on sign out. `ChatModeChangeHook` clears them on a switch between the server and no server, because the two use different identities.
 - **Push (`core:push`)**: `PushProviderSelector` picks the first configured channel the phone can use:
   1. FCM, when Google Play services are available.
   2. HMS, on Huawei phones.
@@ -79,22 +82,22 @@ npm install        # first time only
 npm run dev        # restarts itself when you edit src/
 ```
 
-Wait until it prints `chat-relay listening on :8080 (ws path /ws)`. It also prints `Push: disabled` when no push credentials are set; that is expected. To check that the server is up, open <http://localhost:8080/healthz> in a browser. It should answer `ok`. Leave this terminal open.
+Wait until it prints `chat-relay listening on :8080 (REST /v1, WebSocket /ws)`. The line before it shows the modes, `Modes: db=sqlite redis=memory jwt=mock push=disabled auth=required`, which are the local stand-ins; that is expected. To run against Postgres and Redis instead, see [the server README](../../server/chat-relay/README.md#with-postgres-and-redis). To check that the server is up, open <http://localhost:8080/healthz> in a browser. It should answer `ok`. Leave this terminal open.
 
 ### 2. Point the app at the server
 
 | Running the app on | What to do |
 | --- | --- |
-| **Android emulator** | Nothing. The default `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws` (in `local.defaults.properties`) already reaches your computer. `10.0.2.2` is the emulator's address for the host machine. |
-| **Phone over USB** | Run `adb reverse tcp:8080 tcp:8080`, so the phone's `localhost:8080` reaches your computer. Then add `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` to `local.properties` and rebuild. Run `adb reverse` again each time you reconnect the phone. |
+| **Android emulator** | Nothing. The defaults `AUTH_API_BASE_URL=http://10.0.2.2:8080/` and `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws` (in `local.defaults.properties`) already reach your computer. `10.0.2.2` is the emulator's address for the host machine. |
+| **Phone over USB** | Run `adb reverse tcp:8080 tcp:8080`, so the phone's `localhost:8080` reaches your computer. Then add `AUTH_API_BASE_URL=http://localhost:8080/` and `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` to `local.properties` and rebuild. Run `adb reverse` again each time you reconnect the phone. |
 
-Debug builds may use plain `ws://` only for `10.0.2.2`, `localhost` and `127.0.0.1` (`app/src/debug/res/xml/network_security_config.xml`). Release builds need `wss://`. After you change `local.properties`, rebuild the app: the URL is compiled into `BuildConfig`.
+Debug builds may use plain `http://` and `ws://` only for `10.0.2.2`, `localhost` and `127.0.0.1` (`app/src/debug/res/xml/network_security_config.xml`). Release builds need `https://` and `wss://`. After you change `local.properties`, rebuild the app: the URLs are compiled into `BuildConfig`.
 
 ### 3. Run the app and open the chat
 
 1. Install and start the debug build: run `./gradlew :app:installDebug`, or use the `app` run configuration in Android Studio.
-2. Tap the **upper** floating button at the bottom right; the lower one is the assistant.
-3. Enter your name when asked.
+2. On the sign-in screen tap **New here? Create an account**, and enter a display name, any email (for example `me@example.test`) and a password of 8 or more characters. You land on the app's first tab, still signed in after the app is killed.
+3. Tap the **upper** floating button at the bottom right; the lower one is the assistant.
 4. Tap **New room** and create a room, for example `Test`.
 
 If the screen shows the offline banner, the app can't reach the server. See [Troubleshooting](#troubleshooting).
@@ -110,10 +113,11 @@ cd server/chat-relay
 npm run peer -- --room "Test" --name Alex
 ```
 
-It joins the room, which it creates if needed, and prints the room's recent messages and every new one. Each line you type is sent as Alex. Press Ctrl+C to quit. Options:
+It signs in as `peer-alex@example.test` (registering on first use), joins the room, which it creates if needed, and prints the room's recent messages and every new one. Each line you type is sent as Alex. Press Ctrl+C to quit. Options:
 - `--room`: the room name; it is matched the same way as in the app, ignoring case and extra spaces.
-- `--name`: the sender name. The same name is the same user each time.
-- `--url`: the server address; the default is `ws://localhost:8080/ws`.
+- `--name`: the sender name. The same name is the same account each time.
+- `--server`: the server address; the default is `http://localhost:8080`.
+- `--anonymous`: skip signing in, for a server started with `AUTH_REQUIRED=false`.
 
 **A second emulator or phone** also works. Run the app there too, then use **Search** to find `Test` and join it.
 
@@ -128,11 +132,14 @@ It joins the room, which it creates if needed, and prints the room's recent mess
 | Resend | Stop the server with Ctrl+C in its terminal and send a message. After about 10 s it shows **Not sent** with a resend button. Start the server again with `npm run dev`, wait for the offline banner to go away, then tap resend. |
 | Catch-up after background | Press Home, wait more than 5 s (the socket closes), send from the peer, then reopen the app. The messages and the badge are there. Without push credentials no notification is shown; that needs the [push setup](#push-setup-optional). |
 | Delete | Long-press a room → **Delete** → confirm. |
+| Rename | Person icon → **Edit name**. The peer sees your next message under the new name. |
+| Sign out of all devices | Sign in with the same account on a second emulator, then choose **Sign out of all devices** on one. The other drops to the sign-in screen at its next request or reconnect. |
+| Rate limit | Paste 25 lines into the peer quickly. Sends past 20 in 10 s are refused; in the app they show **Not sent**. |
 
 ### 6. Reset
 
-- **Server data:** stop the server and delete `server/chat-relay/data/`. Rooms, messages and memberships live in `data/chat.db`.
-- **App data:** `adb shell pm clear com.example.myapplication`. This also clears the other features' saved data. The chat then asks for a name again and the device becomes a new user.
+- **Server data:** stop the server and delete `server/chat-relay/data/`. Accounts, rooms, messages and memberships live in `data/chat.db`. In the local mode, sessions live in memory, so restarting the server signs everyone out. With Redis configured they survive restarts.
+- **App data:** `adb shell pm clear com.example.myapplication`. This also clears the other features' saved data and signs you out.
 
 ### Troubleshooting
 
@@ -142,6 +149,8 @@ It joins the room, which it creates if needed, and prints the room's recent mess
 | `CLEARTEXT communication ... not permitted` in Logcat | A release build, or a host other than `10.0.2.2`/`localhost` over `ws://`. Use a debug build, or `wss://`. |
 | `EADDRINUSE` when starting the server | Port 8080 is taken. Create `server/chat-relay/.env` with `PORT=8081`; the `dev`, `start` and `peer` scripts read it. Then use `:8081` in `CHAT_RELAY_WS_URL` and in `adb reverse`. |
 | `npm run dev` fails with `node:sqlite` errors | Node is older than 22.13. |
+| Signed out right after the server restarts | Expected in the local mode: sessions are in memory. Sign in again, or run with Redis. |
+| "Can't reach the server" on the sign-in screen | Same causes as the offline banner; check `AUTH_API_BASE_URL` too. |
 
 ## Using a deployed server
 
@@ -174,7 +183,7 @@ Most Android phones sold in mainland China have no Google Play services, so FCM 
 - Tapping the notification opens `MainActivity` on that room. The server sets an intent URI with the action `<applicationId>.action.OPEN_CHAT_ROOM`, which `MainActivity` declares, plus the room id extra.
 - If the app is running when a notification arrives, `AppJPushReceiver` passes the extras on, marked `_notificationShown`. `ChatPushHandler` then stores the message without posting a second notification.
 - If the app isn't running, nothing reaches the app. The message arrives with the catch-up sync when the app opens.
-- The registration id (JPush's token) reaches the server through the usual `register_push` frame, with `provider: "jpush"`.
+- The registration id (JPush's token) reaches the server like the other tokens: `PUT /v1/devices/{deviceId}` with `provider: "jpush"`.
 
 **Setup**
 1. Register the app at JPush (Aurora Mobile, which needs a mainland-China account) and copy its **AppKey** and **Master Secret**.
@@ -213,19 +222,32 @@ Most Android phones sold in mainland China have no Google Play services, so FCM 
 - **Process guard:** JPush runs part of itself in a `:pushcore` process, so `MyApplication` starts push and the chat socket only in the main process.
 - **Robolectric:** JPush's classes ship without the stack-map frames the desktop JVM verifier needs. Unit tests in modules that merge `core:push` (`app`, `feature-chat`) run with `-XX:-BytecodeVerificationRemote` (`JPUSH_ROBOLECTRIC_JVM_ARGS` in `build-logic`).
 
+## Without the server
+
+When the user answers **No** to "Have you started the local server?" (or turns the server off in Settings), there is no account:
+
+| Name prompt | Person menu |
+| :---: | :---: |
+| <img src="../screenshots/chat-name-required.png" width="200" alt="Dialog: Your name, with Leave chat and Save"> | <img src="../screenshots/chat-menu-local.png" width="200" alt="Chats list offline with the person menu showing only Edit your name"> |
+
+The [no-server clip](../clips/no-server-mode.gif) shows the whole path.
+
+- **Identity**: `ModeAwareChatProfileRepository` switches on the mode. Without the server it uses `LocalChatProfileRepository`: a random id made on first use and the name the user enters, in the app DataStore under the same keys as before accounts (`chat.userId`, `chat.displayName`). `ObserveChatAccountUseCase` tells the rooms screen whether a name is needed and whether sign out applies.
+- **Socket**: the manager connects without signing in. `onConnected` sends `hello` with the local id and name, and `register_push` with the vendor token (again whenever it changes). This is protocol v1's anonymous path, which the relay accepts only with `AUTH_REQUIRED=false` (development only). Against a server that requires auth, the upgrade is refused with 401 and chat stays offline: messages are kept as failed and can be resent later, as when no server runs at all.
+- **Push**: `DeviceRegistrar` registers nothing over REST; the token goes on the socket as above.
+
 ## Limits
 
-- Rooms are public: anyone who knows or searches a name can join. There is no authentication; the server trusts the user id the app sends. Add auth before exposing it beyond a trusted group.
+- Rooms are public: anyone signed in who knows or searches a name can join.
 - JPush has been checked against its real servers only with a fake AppKey: the SDK starts, registers and gets "invalid AppKey" back. Delivery through each brand's channel still needs real keys and retail mainland-China phones.
 - Notifications that the phone's own push service shows (JPush) are not cleared when the room is read in the app. Ones the app posts itself (FCM, HMS) are.
-- One device per user id (each install is its own user).
 
 ## Tests
 
-- **Use cases (`feature-chat`)**: one test class per use case: mapping to UI models with a fixed clock, change propagation, `RoomNotFound`, typed errors passed through, the search rules (blank, joined marks, offline fallback), name validation, notification clearing.
-- **Unit (`feature-chat`)**: protocol encode/decode; the repository against an in-memory Room DB and a fake socket (ack → sent, ack timeout → failed → resend, offline send kept as failed, dedupe, unread and mark-read, unjoined rooms dropped, ordering by activity, create taken/new, search merge and timeout, hello/register/sync on connect, delete + leave, push storage, stale sending → failed); `ChatConnectionManager` (connects in foreground, grace period, quick app switch keeps the socket, offline, backoff, token re-registration); both ViewModels (name prompt, create/taken/join, delete confirmation, debounced and offline search, mark-read only while visible, process-death restore).
+- **Use cases (`feature-chat`)**: one test class per use case: mapping to UI models with a fixed clock, change propagation, `RoomNotFound`, typed errors passed through, the search rules (blank, joined marks, offline fallback), name validation (and the local name without the server), notification clearing.
+- **Unit (`feature-chat`)**: protocol encode/decode; the repository against an in-memory Room DB and a fake socket (ack → sent, ack timeout → failed → resend, offline send kept as failed, dedupe, unread and mark-read, unjoined rooms dropped, ordering by activity, create taken/new, search merge and timeout, hello and sync (by `seq`, or by time before any `seq`) on connect, ordering by `seq`, acks storing `seq`, rate-limited sends failing at once, delete + leave, push storage, stale sending → failed); the local hello and push token without the server; `ChatConnectionManager` (connects in foreground, grace period, quick app switch keeps the socket, offline, backoff, only while signed in, without the server with nobody signed in and resending a new push token, never before a mode is chosen, sign-out disconnects at once, reconnect after a 4401 close); both ViewModels (account name, edit name and its failures, sign out and sign out everywhere, the required name and no sign out without the server, the notification permission asked once (decided and recorded together, so two screens opening at once ask once), create/taken/join, delete confirmation, debounced and offline search, mark-read only while visible, process-death restore, the rooms screen starting its observers on first collect and only once).
 - **Compose (Robolectric)**: bubbles on the right/left, resend only on failed messages, room tap/long-press/delete menu/confirm, offline banner, FAB badge (shown, capped at 99+, hidden).
 - **`core:push`**: provider selection (FCM, then HMS, then JPush, then none), dispatch to handlers, and JPush extras parsing (numbers to strings, nested values dropped, malformed extras ignored, the "already shown" marker). `ChatPushHandler` (in `feature-chat`) stores pushes and notifies, except when the channel already showed the notification, or for duplicates and your own messages.
 - **Notification deep links (`app`)**: `AppShellViewModelTest` (JVM) checks how a tapped notification's room id becomes back-stack steps from each starting screen. `ChatDeepLinkTest` (instrumented) sends real intents to `MainActivity`, both at launch and through `onNewIntent`.
-- **Instrumented (`app`)**: `MyAppDatabaseMigrationTest` migrates a version 2 database with a liked restaurant to version 3 and validates the schema.
-- **Server**: `npm test` (vitest) covers relay/ack/push routing, invalid tokens, duplicate sends, sync cursors, create/search, membership replacement, validation and rate limiting, plus `JPushSender`: request body and auth, the open-room intent, the payload size cap, the optional Xiaomi/OPPO channel ids, and code 1011 marking a registration id as invalid while other errors don't.
+- **Instrumented (`app`)**: `MyAppDatabaseMigrationTest` migrates 2 → 3 (liked restaurants kept, chat tables added) and 3 → 4 (`seq` added, anonymous chat rows cleared) and validates each schema. Tests of the signed-in app sign a test account in first with `SignedInRule`.
+- **Server**: `npm test` (vitest) covers accounts and tokens (register, login, refresh rotation and reuse detection, logout and logout-all, REST rate limits), the WebSocket upgrade auth and 4401 expiry, sessions (also against Redis when `REDIS_URL` is set), `seq` assignment and reseeding, relay/ack/push routing to every device, invalid tokens, duplicate sends, sync cursors, create/search, membership replacement, validation and rate limiting, plus `JPushSender`: request body and auth, the open-room intent, the payload size cap, the optional Xiaomi/OPPO channel ids, and code 1011 marking a registration id as invalid while other errors don't.

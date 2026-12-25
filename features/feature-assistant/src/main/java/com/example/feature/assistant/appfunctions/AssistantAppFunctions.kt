@@ -24,6 +24,9 @@ import com.example.feature.country.api.CountryRequest
 import com.example.feature.doordash.api.DoordashRequest
 import com.example.feature.video.api.VideoAutoplayChoice
 import com.example.feature.video.api.VideoRequest
+import com.example.feature.auth.api.AuthAssistantContract
+import com.example.feature.auth.api.AuthRequest
+import com.example.feature.auth.api.ServerModeChoice
 import com.example.presentation.model.asString
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -143,6 +146,12 @@ class AssistantAppFunctions @Inject constructor(
 
     /** Saves whether feed videos start on their own. */
     suspend fun setVideoAutoplay(enabled: Boolean) = run(VideoRequest.SetAutoplay(enabled).toCommand())
+
+    /** [mode]: "server" or "local"; anything else is an invalid argument. */
+    suspend fun setServerMode(mode: String) = run(
+        ServerModeChoice.fromArg(mode.trim().lowercase())?.let { AuthRequest.SetServerMode(it).toCommand() }
+            ?: AssistantCommand(AuthAssistantContract.SET_SERVER_MODE, AppDestination.SETTINGS, mapOf(AuthAssistantContract.PARAM_MODE to mode))
+    )
 
     /** Refreshes a section's list: "business" or "doordash". */
     suspend fun refresh(feature: String): String {

@@ -26,6 +26,7 @@ import com.example.feature.country.api.CountryQueries
 import com.example.feature.doordash.api.RestaurantQueries
 import com.example.feature.country.assistant.CountryAssistantSkill
 import com.example.feature.doordash.assistant.DoordashAssistantSkill
+import com.example.feature.auth.assistant.AuthAssistantSkill
 import com.example.feature.video.assistant.VideoAssistantSkill
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
@@ -47,7 +48,7 @@ import kotlin.time.Duration.Companion.seconds
 class AssistantAppFunctionsTest {
     private val bus = AssistantCommandBus()
     private val catalog = AssistantCatalog(
-        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill())
+        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill(), AuthAssistantSkill())
     )
     private val executor = AssistantActionExecutor(bus, catalog, AssistantArgumentValidator(), AssistantConfig(commandTimeout = 5.seconds))
     private val functions = AssistantAppFunctions(
@@ -92,7 +93,19 @@ class AssistantAppFunctionsTest {
     fun `openFeature accepts synonyms and replies in the user's language`() = runTest {
         assertEquals("Opening Business.", functions.openFeature("Yelp"))
         assertEquals("Opening DoorDash.", functions.openFeature("restaurants"))
-        expectFailure(AssistantOutcomeStatus.INVALID_ARGUMENT) { functions.openFeature("settings") }
+        assertEquals("Opening Settings.", functions.openFeature("settings"))
+        expectFailure(AssistantOutcomeStatus.INVALID_ARGUMENT) { functions.openFeature("weather") }
+    }
+
+    @Test
+    fun `setServerMode sends a settings command and rejects other values`() = runTest(UnconfinedTestDispatcher()) {
+        val handled = mutableListOf<AssistantCommand>()
+        backgroundScope.feature(AppDestination.SETTINGS, handled)
+
+        functions.setServerMode(" Local ")
+        expectFailure(AssistantOutcomeStatus.INVALID_ARGUMENT) { functions.setServerMode("sometimes") }
+
+        assertEquals(listOf("set_server_mode" to mapOf("mode" to "local")), handled.map { it.functionId to it.args })
     }
 
     @Test

@@ -1,7 +1,14 @@
 /**
  * Wire protocol shared with the Android app (features/feature-chat/.../model/network/ChatFrames.kt).
- * Every frame is a JSON object with a "type". Version 1. Unknown types are ignored by both sides.
+ * Every frame is a JSON object with a "type". Unknown types and fields are ignored by both sides.
+ *
+ * Version 2 (this server) adds, compatibly with version 1 clients:
+ * - authentication on the WebSocket upgrade (`Authorization: Bearer <access token>`); the user id and display name
+ *   then come from the account, and `hello.userId` / `hello.name` / `send.senderName` are ignored;
+ * - a per-room sequence number `seq` on `msg` and `ack`, and `sync` cursors by `sinceSeq` (v1's `since` still works);
+ * - `error` frames for a rate-limited `send`, carrying the message `id` and `retryAfterMs`.
  */
+export const PROTOCOL_VERSION = 2;
 
 /** Push channels a device can register: FCM (Google), HMS (Huawei), JPush (Xiaomi/OPPO/vivo/Honor/Meizu in China). */
 export const PUSH_PROVIDERS = ["fcm", "hms", "jpush"] as const;
@@ -12,14 +19,16 @@ export interface RoomDto {
   roomName: string;
 }
 
+export type SyncCursorDto = { roomId: string; sinceSeq: number } | { roomId: string; since: number };
+
 export type ClientFrame =
-  | { type: "hello"; userId: string; name: string; rooms: RoomDto[]; v?: number }
+  | { type: "hello"; userId?: string; name?: string; rooms: RoomDto[]; v?: number }
   | { type: "join"; roomId: string; roomName: string }
   | { type: "leave"; roomId: string }
   | { type: "send"; id: string; roomId: string; roomName: string; senderName: string; text: string; sentAt: number }
   | { type: "search"; reqId: string; q: string }
   | { type: "create"; reqId: string; roomId: string; roomName: string }
-  | { type: "sync"; rooms: { roomId: string; since: number }[] }
+  | { type: "sync"; rooms: SyncCursorDto[] }
   | { type: "register_push"; provider: string; token: string };
 
 export interface MsgFrame {
@@ -30,15 +39,18 @@ export interface MsgFrame {
   senderId: string;
   senderName: string;
   text: string;
+  /** Server time (ms), strictly increasing per server process. */
   sentAt: number;
+  /** Position in the room, strictly increasing (may skip). Orders messages and is the v2 sync cursor. */
+  seq: number;
 }
 
 export type ServerFrame =
   | MsgFrame
-  | { type: "ack"; id: string; sentAt: number }
+  | { type: "ack"; id: string; sentAt: number; seq: number }
   | { type: "search_result"; reqId: string; rooms: RoomDto[] }
   | { type: "create_result"; reqId: string; created: boolean; room: RoomDto }
-  | { type: "error"; reqId?: string; code: string; message?: string };
+  | { type: "error"; reqId?: string; id?: string; code: string; message?: string; retryAfterMs?: number };
 
 export const LIMITS = {
   idLength: 64,
@@ -83,9 +95,9 @@ export function parseClientFrame(text: string): ClientFrame | null {
   if (typeof f !== "object" || f === null) return null;
   switch (f.type) {
     case "hello":
-      return isString(f.userId, LIMITS.idLength) &&
-        typeof f.name === "string" &&
-        f.name.length <= LIMITS.senderNameLength &&
+      // userId/name are optional: an authenticated connection takes both from the account.
+      return (f.userId === undefined || isString(f.userId, LIMITS.idLength)) &&
+        (f.name === undefined || (typeof f.name === "string" && f.name.length <= LIMITS.senderNameLength)) &&
         Array.isArray(f.rooms) &&
         f.rooms.length <= LIMITS.roomsPerHello &&
         f.rooms.every(isRoom)
@@ -113,7 +125,11 @@ export function parseClientFrame(text: string): ClientFrame | null {
     case "sync":
       return Array.isArray(f.rooms) &&
         f.rooms.length <= LIMITS.roomsPerHello &&
-        f.rooms.every((c: any) => isString(c?.roomId, LIMITS.roomNameLength) && typeof c?.since === "number")
+        f.rooms.every(
+          (c: any) =>
+            isString(c?.roomId, LIMITS.roomNameLength) &&
+            (Number.isSafeInteger(c?.sinceSeq) || typeof c?.since === "number")
+        )
         ? f
         : null;
     case "register_push":

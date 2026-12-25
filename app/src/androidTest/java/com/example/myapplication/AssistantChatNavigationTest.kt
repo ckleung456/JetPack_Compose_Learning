@@ -23,7 +23,11 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AssistantChatNavigationTest {
 
-    @get:Rule
+    // Signed in before the activity starts, or it would open on the sign-in screen.
+    @get:Rule(order = 0)
+    val signedIn = SignedInRule()
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     private fun navItem(title: String) = composeRule.onNode(hasText(title) and isSelectable())

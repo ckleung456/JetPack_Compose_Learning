@@ -38,12 +38,12 @@ import kotlinx.coroutines.launch
 class ChatRoomViewModel @AssistedInject constructor(
     @Assisted private val roomId: String,
     private val savedStateHandle: SavedStateHandle,
-    private val observeRoom: ObserveRoomUseCase,
-    private val observeMessages: ObserveMessagesUseCase,
-    private val observeConnection: ObserveConnectionUseCase,
-    private val sendMessage: SendMessageUseCase,
-    private val resendMessage: ResendMessageUseCase,
-    private val markRoomRead: MarkRoomReadUseCase,
+    private val observeRoomUseCase: ObserveRoomUseCase,
+    private val observeMessagesUseCase: ObserveMessagesUseCase,
+    private val connectionUseCase: ObserveConnectionUseCase,
+    private val sendMessageUseCase: SendMessageUseCase,
+    private val resendMessageUseCase: ResendMessageUseCase,
+    private val markRoomReadUseCase: MarkRoomReadUseCase,
 ) : ViewModel() {
 
     companion object {
@@ -78,19 +78,25 @@ class ChatRoomViewModel @AssistedInject constructor(
                 savedStateHandle[KEY_INPUT] = action.text
                 _state.update { it.copy(input = action.text) }
             }
+
             ChatRoomAction.OnSend -> onSend()
             // A failed resend leaves the message marked failed, with its resend button; nothing else to show.
-            is ChatRoomAction.OnResend -> viewModelScope.launch { resendMessage(action.messageId).awaitOutcome() }
+            is ChatRoomAction.OnResend -> viewModelScope.launch {
+                resendMessageUseCase(action.messageId).awaitOutcome()
+            }
+
             is ChatRoomAction.OnVisibilityChange -> isVisible.value = action.visible
         }
     }
 
     private fun observe() {
         viewModelScope.launch {
-            observeRoom(roomId).collect { output ->
+            observeRoomUseCase(roomId).collect { output ->
                 when (output) {
                     is UseCaseOutputWithStatus.Progress -> Unit
-                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(roomName = output.result) }
+                    is UseCaseOutputWithStatus.Success -> _state.update {
+                        it.copy(roomName = output.result)
+                    }
                     // Not on this device any more (deleted, or a stale notification): say so and leave.
                     is UseCaseOutputWithStatus.Failed -> {
                         send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
@@ -100,22 +106,28 @@ class ChatRoomViewModel @AssistedInject constructor(
             }
         }
         viewModelScope.launch {
-            observeMessages(roomId).collect { output ->
+            observeMessagesUseCase(roomId).collect { output ->
                 if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(messages = output.result) }
             }
         }
         viewModelScope.launch {
-            observeConnection(Unit).collect { output ->
+            connectionUseCase(Unit).collect { output ->
                 if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(isOnline = output.result) }
             }
         }
         // Read whatever is on screen: on becoming visible and whenever a message arrives while visible.
         viewModelScope.launch {
-            val newestMessageId = observeMessages(roomId)
+            val newestMessageId = observeMessagesUseCase(roomId)
                 .filterIsInstance<UseCaseOutputWithStatus.Success<ImmutableList<ChatMessageUi>>>()
-                .map { it.result.firstOrNull()?.id }
-            combine(isVisible, newestMessageId) { visible, newest -> visible to newest }
-                .collect { (visible, _) -> if (visible) markRoomRead(roomId).awaitOutcome() }
+                .map {
+                    it.result.firstOrNull()?.id
+                }
+            combine(isVisible, newestMessageId) { visible, newest ->
+                visible to newest
+            }
+                .collect { (visible, _) ->
+                    if (visible) markRoomReadUseCase(roomId).awaitOutcome()
+                }
         }
     }
 
@@ -125,7 +137,14 @@ class ChatRoomViewModel @AssistedInject constructor(
         savedStateHandle[KEY_INPUT] = ""
         _state.update { it.copy(input = "") }
         // A failed send stays in the list, marked failed with a resend button; nothing else to report here.
-        viewModelScope.launch { sendMessage(SendMessageUseCase.Input(roomId, text)).awaitOutcome() }
+        viewModelScope.launch {
+            sendMessageUseCase(
+                SendMessageUseCase.Input(
+                    roomId,
+                    text
+                )
+            ).awaitOutcome()
+        }
     }
 
     private fun send(event: ChatRoomEvent) {

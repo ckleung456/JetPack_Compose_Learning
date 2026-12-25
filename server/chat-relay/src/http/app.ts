@@ -1,0 +1,107 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import type { IdempotencyStore } from "../auth/idempotency.js";
+import type { PasswordHasher } from "../auth/password.js";
+import type { AuthContext, TokenService } from "../auth/tokens.js";
+import type { Hub } from "../hub.js";
+import { LIMITS_RATE, type RateLimiter } from "../ratelimit/index.js";
+import type { Stores } from "../store/types.js";
+import { AppError, unauthorized } from "../util/errors.js";
+import { authRoutes } from "./routes/auth.js";
+import { deviceRoutes } from "./routes/devices.js";
+import { meRoutes } from "./routes/me.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Set by [requireAuth]. */
+    auth: AuthContext | null;
+  }
+}
+
+export interface AppDeps {
+  stores: Stores;
+  tokens: TokenService;
+  passwords: PasswordHasher;
+  limiter: RateLimiter;
+  /** Recent Idempotency-Key values (register). */
+  idempotency: IdempotencyStore;
+  hub: Hub;
+  /** Extra readiness checks (e.g. Redis ping), run by /readyz. */
+  readiness?: () => Promise<void>;
+  /** Startup summary shown by /healthz, e.g. { db: "sqlite", redis: "memory", jwt: "mock" }. */
+  modes?: Record<string, string>;
+  trustProxy?: boolean;
+  now?: () => number;
+  logger?: boolean;
+}
+
+/** The bearer token of a request, from `Authorization: Bearer <token>`. */
+export function bearerToken(header: string | undefined): string | undefined {
+  const match = /^Bearer\s+(\S+)$/i.exec(header ?? "");
+  return match?.[1];
+}
+
+/** Applies a rate limit; over it, fails with 429 and a Retry-After header (seconds). */
+export async function enforceLimit(limiter: RateLimiter, key: string, limit: number, windowMs: number): Promise<void> {
+  const decision = await limiter.hit(key, limit, windowMs);
+  if (!decision.allowed) {
+    throw new AppError(429, "rate_limited", "too many requests", {
+      "Retry-After": String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))),
+    });
+  }
+}
+
+/**
+ * The REST API (`/v1/...`) and health checks. The WebSocket shares the same HTTP server (see ws.ts); it is not a
+ * Fastify route, so that the upgrade can be authenticated before the socket is accepted.
+ */
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: deps.logger ?? false,
+    trustProxy: deps.trustProxy ?? false,
+    bodyLimit: 16 * 1024,
+  });
+
+  app.decorateRequest("auth", null);
+
+  // One error shape for everything: { error: { code, message } }.
+  app.setErrorHandler((error: Error & { validation?: unknown; statusCode?: number }, request, reply) => {
+    if (error instanceof AppError) {
+      return reply.code(error.status).headers(error.headers).send({ error: { code: error.code, message: error.message } });
+    }
+    if (error.validation) {
+      return reply.code(400).send({ error: { code: "bad_request", message: error.message } });
+    }
+    if (error.statusCode && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: { code: "bad_request", message: error.message } });
+    }
+    request.log.error(error);
+    return reply.code(500).send({ error: { code: "internal", message: "internal error" } });
+  });
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: { code: "not_found", message: "not found" } }));
+
+  // Every request counts against its IP, except the health checks a load balancer polls.
+  app.addHook("onRequest", async (request) => {
+    if (request.url === "/healthz" || request.url === "/readyz") return;
+    await enforceLimit(deps.limiter, `ip:${request.ip}`, LIMITS_RATE.ipPerMinute, 60_000);
+  });
+
+  app.get("/healthz", async (_request, reply) => reply.type("text/plain").send("ok"));
+  app.get("/readyz", async () => {
+    await deps.stores.ping();
+    await deps.readiness?.();
+    return { ok: true, ...deps.modes };
+  });
+
+  const requireAuth = async (request: FastifyRequest, _reply: FastifyReply) => {
+    const token = bearerToken(request.headers.authorization);
+    if (!token) throw unauthorized("missing_token");
+    request.auth = await deps.tokens.verifyAccess(token);
+  };
+
+  await app.register(authRoutes(deps, requireAuth), { prefix: "/v1/auth" });
+  await app.register(meRoutes(deps, requireAuth), { prefix: "/v1/me" });
+  await app.register(deviceRoutes(deps, requireAuth), { prefix: "/v1/devices" });
+  return app;
+}
+
+export type RequireAuth = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;

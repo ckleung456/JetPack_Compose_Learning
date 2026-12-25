@@ -1,8 +1,8 @@
 {
   "name": "chat-relay",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "WebSocket chat relay for the Android app: rooms, history, and FCM/HMS push while the app is in the background.",
+  "description": "Auth + WebSocket chat relay for the Android app: accounts, sessions, rooms, ordered history, and FCM/HMS/JPush push while the app is in the background.",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -11,12 +11,21 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
-    "peer": "tsx scripts/peer.ts",
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
+    "db:migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js",
+    "peer": "tsx --env-file-if-exists=.env scripts/peer.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "fastify": "^5.4.0",
     "firebase-admin": "^13.4.0",
     "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "ioredis": "^5.6.0",
+    "jose": "^6.0.0",
+    "pg": "^8.16.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

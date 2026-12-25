@@ -12,7 +12,7 @@ import com.example.feature.chat.model.domain.ChatRoomUi
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
 import com.example.feature.chat.model.domain.chats.ChatRoomsState
-import com.example.feature.chat.ui.components.ChatTestTags
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule

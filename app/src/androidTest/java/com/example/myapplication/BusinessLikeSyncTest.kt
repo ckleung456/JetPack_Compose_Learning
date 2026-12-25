@@ -33,7 +33,11 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BusinessLikeSyncTest {
 
-    @get:Rule
+    // Signed in before the activity starts, or it would open on the sign-in screen.
+    @get:Rule(order = 0)
+    val signedIn = SignedInRule()
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     private val anyListLikeButton = SemanticsMatcher("is a business list like button") {

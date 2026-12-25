@@ -48,4 +48,5 @@ fun ServerFrame.Msg.toEntity(myUserId: String) = ChatMessageEntity(
     sentAt = sentAt,
     isMine = senderId == myUserId,
     status = MessageStatus.SENT,
+    seq = seq,
 )

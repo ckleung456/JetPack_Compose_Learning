@@ -14,7 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.feature.chat.api.ChatDeepLink
 import com.example.feature.chat.model.local.ChatRoomEntity
-import com.example.feature.chat.ui.components.ChatTestTags
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 import com.example.myapplication.di.AppModule
 import com.example.myapplication.module.local.MyAppDatabase
 import kotlinx.coroutines.runBlocking
@@ -34,7 +34,10 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ChatDeepLinkTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val signedIn = SignedInRule()
+
+    @get:Rule(order = 1)
     val composeRule = createEmptyComposeRule()
 
     private var scenario: ActivityScenario<MainActivity>? = null
@@ -43,7 +46,7 @@ class ChatDeepLinkTest {
 
     private fun <T> withDatabase(block: suspend (MyAppDatabase) -> T): T {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), MyAppDatabase::class.java, AppModule.DB_NAME)
-            .addMigrations(MyAppDatabase.MIGRATION_2_3)
+            .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4)
             .build()
         return try {
             runBlocking { block(db) }

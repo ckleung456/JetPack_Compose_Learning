@@ -1,0 +1,276 @@
+import { isUniqueViolation, withTransaction, type PgPool } from "../infra/postgres.js";
+import { LIMITS, type MsgFrame, type RoomDto } from "../protocol.js";
+import type {
+  ChatStore,
+  CreateUserResult,
+  Device,
+  DeviceStore,
+  InsertResult,
+  Stores,
+  SyncCursor,
+  User,
+  UserStore,
+} from "./types.js";
+
+/**
+ * The production store: Postgres with the hash-partitioned schema in migrations/001_init.sql. Every hot query
+ * filters on its table's partition key (room_id, or id/user_id), so the planner prunes it to one partition.
+ */
+export class PostgresStores implements Stores {
+  readonly kind = "postgres" as const;
+  readonly chat: ChatStore;
+  readonly users: UserStore;
+  readonly devices: DeviceStore;
+
+  constructor(private readonly pool: PgPool) {
+    this.chat = new PgChatStore(pool);
+    this.users = new PgUserStore(pool);
+    this.devices = new PgDeviceStore(pool);
+  }
+
+  async ping(): Promise<void> {
+    await this.pool.query("SELECT 1");
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
+class PgChatStore implements ChatStore {
+  constructor(private readonly pool: PgPool) {}
+
+  async getRoom(roomId: string): Promise<RoomDto | undefined> {
+    const { rows } = await this.pool.query("SELECT room_id, room_name FROM rooms WHERE room_id = $1", [roomId]);
+    return rows[0] ? { roomId: rows[0].room_id, roomName: rows[0].room_name } : undefined;
+  }
+
+  async ensureRoom(room: RoomDto, now: number, createdBy?: string): Promise<boolean> {
+    const r = await this.pool.query(
+      `INSERT INTO rooms (room_id, room_name, created_at, created_by) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (room_id) DO NOTHING`,
+      [room.roomId, room.roomName, now, createdBy ?? null]
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
+  async roomCreatedBy(roomId: string): Promise<string | null | undefined> {
+    const { rows } = await this.pool.query("SELECT created_by FROM rooms WHERE room_id = $1", [roomId]);
+    return rows[0] ? rows[0].created_by : undefined;
+  }
+
+  /**
+   * Substring search over every rooms partition. Fine for a demo-sized directory; at scale add a trigram index
+   * (CREATE EXTENSION pg_trgm; CREATE INDEX ... USING gin (room_id gin_trgm_ops)) or a search service.
+   */
+  async searchRooms(query: string): Promise<RoomDto[]> {
+    const q = query.toLowerCase();
+    const pattern = `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+    const { rows } = await this.pool.query(
+      `SELECT room_id, room_name FROM rooms WHERE room_id LIKE $1 ESCAPE '\\'
+       ORDER BY (room_id = $2) DESC, length(room_id), room_id LIMIT $3`,
+      [pattern, q, LIMITS.searchResults]
+    );
+    return rows.map((r) => ({ roomId: r.room_id, roomName: r.room_name }));
+  }
+
+  async addMember(userId: string, roomId: string, now: number): Promise<void> {
+    await this.pool.query(
+      "INSERT INTO room_members (room_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      [roomId, userId, now]
+    );
+  }
+
+  async removeMember(userId: string, roomId: string): Promise<void> {
+    await this.pool.query("DELETE FROM room_members WHERE room_id = $1 AND user_id = $2", [roomId, userId]);
+  }
+
+  async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<void> {
+    await withTransaction(this.pool, async (tx) => {
+      const keep = rooms.map((r) => r.roomId);
+      // Only touch what changed: rooms the app no longer lists are left, the rest are (re)inserted.
+      await tx.query("DELETE FROM room_members WHERE user_id = $1 AND NOT (room_id = ANY($2::text[]))", [userId, keep]);
+      if (rooms.length === 0) return;
+      await tx.query(
+        `INSERT INTO rooms (room_id, room_name, created_at)
+         SELECT * FROM unnest($1::text[], $2::text[], array_fill($3::bigint, ARRAY[$4::int]))
+         ON CONFLICT (room_id) DO NOTHING`,
+        [keep, rooms.map((r) => r.roomName), now, rooms.length]
+      );
+      await tx.query(
+        `INSERT INTO room_members (room_id, user_id, joined_at)
+         SELECT unnest($1::text[]), $2, $3 ON CONFLICT DO NOTHING`,
+        [keep, userId, now]
+      );
+    });
+  }
+
+  async isMember(userId: string, roomId: string): Promise<boolean> {
+    const { rows } = await this.pool.query("SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2", [
+      roomId,
+      userId,
+    ]);
+    return rows.length > 0;
+  }
+
+  async members(roomId: string): Promise<string[]> {
+    const { rows } = await this.pool.query("SELECT user_id FROM room_members WHERE room_id = $1", [roomId]);
+    return rows.map((r) => r.user_id);
+  }
+
+  async lastSeq(roomId: string): Promise<number> {
+    const { rows } = await this.pool.query("SELECT last_seq FROM rooms WHERE room_id = $1", [roomId]);
+    return Number(rows[0]?.last_seq ?? 0);
+  }
+
+  async getMessage(roomId: string, id: string): Promise<MsgFrame | undefined> {
+    const { rows } = await this.pool.query(
+      `SELECT m.*, r.room_name FROM messages m JOIN rooms r ON r.room_id = m.room_id
+       WHERE m.room_id = $1 AND m.client_msg_id = $2`,
+      [roomId, id]
+    );
+    return rows[0] ? toFrame(rows[0]) : undefined;
+  }
+
+  async insertMessage(m: MsgFrame): Promise<InsertResult> {
+    try {
+      return await withTransaction(this.pool, async (tx) => {
+        const r = await tx.query(
+          `INSERT INTO messages (room_id, seq, client_msg_id, sender_id, sender_name, text, sent_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (room_id, client_msg_id) DO NOTHING`,
+          [m.roomId, m.seq, m.id, m.senderId, m.senderName, m.text, m.sentAt]
+        );
+        if ((r.rowCount ?? 0) === 0) return "duplicate_id" as const;
+        // The database keeps the final sequence value, so the Redis counter can be reseeded from it.
+        await tx.query("UPDATE rooms SET last_seq = GREATEST(last_seq, $2) WHERE room_id = $1", [m.roomId, m.seq]);
+        return "ok" as const;
+      });
+    } catch (e) {
+      // (room_id, seq) taken: the counter fell behind the database (e.g. Redis restored from an old snapshot).
+      if (isUniqueViolation(e)) return "seq_conflict";
+      throw e;
+    }
+  }
+
+  async messagesSince(roomId: string, cursor: SyncCursor, limit: number = LIMITS.syncMessagesPerRoom): Promise<MsgFrame[]> {
+    const [column, value] = "sinceSeq" in cursor ? ["seq", cursor.sinceSeq] : ["sent_at", cursor.since];
+    const { rows } = await this.pool.query(
+      `SELECT m.*, r.room_name FROM messages m JOIN rooms r ON r.room_id = m.room_id
+       WHERE m.room_id = $1 AND m.${column} > $2 ORDER BY m.seq DESC LIMIT $3`,
+      [roomId, value, limit]
+    );
+    return rows.reverse().map(toFrame);
+  }
+}
+
+class PgUserStore implements UserStore {
+  constructor(private readonly pool: PgPool) {}
+
+  async createUser(user: User): Promise<CreateUserResult> {
+    return withTransaction(this.pool, async (tx) => {
+      const claimed = await tx.query(
+        "INSERT INTO user_emails (email_lower, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [user.email.toLowerCase(), user.id]
+      );
+      if ((claimed.rowCount ?? 0) === 0) return "email_taken" as const;
+      await tx.query(
+        `INSERT INTO users (id, email, display_name, password_hash, token_version, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [user.id, user.email, user.displayName, user.passwordHash, user.tokenVersion, user.createdAt]
+      );
+      return "created" as const;
+    });
+  }
+
+  async findByEmail(emailLower: string): Promise<User | undefined> {
+    // Two point lookups rather than a join, so the users lookup is pruned to one partition by its id.
+    const { rows } = await this.pool.query("SELECT user_id FROM user_emails WHERE email_lower = $1", [emailLower]);
+    return rows[0] ? this.findById(rows[0].user_id) : undefined;
+  }
+
+  async findById(id: string): Promise<User | undefined> {
+    const { rows } = await this.pool.query("SELECT * FROM users WHERE id = $1", [id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+
+  async updateDisplayName(id: string, displayName: string): Promise<User | undefined> {
+    const { rows } = await this.pool.query("UPDATE users SET display_name = $2 WHERE id = $1 RETURNING *", [
+      id,
+      displayName,
+    ]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+
+  async bumpTokenVersion(id: string): Promise<number> {
+    const { rows } = await this.pool.query(
+      "UPDATE users SET token_version = token_version + 1 WHERE id = $1 RETURNING token_version",
+      [id]
+    );
+    return Number(rows[0]?.token_version ?? 0);
+  }
+}
+
+class PgDeviceStore implements DeviceStore {
+  constructor(private readonly pool: PgPool) {}
+
+  async upsertDevice(device: Device, appVersion: string | undefined, now: number): Promise<void> {
+    await withTransaction(this.pool, async (tx) => {
+      // A token belongs to one install: drop it from any other account that used this phone before.
+      await tx.query("DELETE FROM devices WHERE push_token = $1 AND NOT (user_id = $2 AND device_id = $3)", [
+        device.token,
+        device.userId,
+        device.deviceId,
+      ]);
+      await tx.query(
+        `INSERT INTO devices (user_id, device_id, provider, push_token, app_version, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (user_id, device_id) DO UPDATE SET provider = excluded.provider,
+           push_token = excluded.push_token, app_version = excluded.app_version, updated_at = excluded.updated_at`,
+        [device.userId, device.deviceId, device.provider, device.token, appVersion ?? null, now]
+      );
+    });
+  }
+
+  async forUsers(userIds: string[]): Promise<Device[]> {
+    if (userIds.length === 0) return [];
+    const { rows } = await this.pool.query(
+      "SELECT user_id, device_id, provider, push_token FROM devices WHERE user_id = ANY($1::uuid[])",
+      [userIds]
+    );
+    return rows.map((r) => ({ userId: r.user_id, deviceId: r.device_id, provider: r.provider, token: r.push_token }));
+  }
+
+  async removeDevice(userId: string, deviceId: string): Promise<void> {
+    await this.pool.query("DELETE FROM devices WHERE user_id = $1 AND device_id = $2", [userId, deviceId]);
+  }
+
+  async removeToken(userId: string, token: string): Promise<void> {
+    await this.pool.query("DELETE FROM devices WHERE user_id = $1 AND push_token = $2", [userId, token]);
+  }
+}
+
+function toFrame(row: any): MsgFrame {
+  return {
+    type: "msg",
+    id: row.client_msg_id,
+    roomId: row.room_id,
+    roomName: row.room_name ?? row.room_id,
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    text: row.text,
+    sentAt: Number(row.sent_at),
+    seq: Number(row.seq),
+  };
+}
+
+function toUser(row: any): User {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.display_name,
+    passwordHash: row.password_hash,
+    tokenVersion: Number(row.token_version),
+    createdAt: Number(row.created_at),
+  };
+}

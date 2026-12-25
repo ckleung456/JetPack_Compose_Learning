@@ -1,0 +1,191 @@
+# Auth (server mode, accounts, sign in, tokens, fingerprint)
+
+[← Back to README](../../README.md)
+
+On first launch the app asks **"Have you started the local server?"**:
+
+- **Yes.** The app checks that the relay server answers (`GET /healthz`, 4 s timeout). If it does, the app uses it.
+  Sign in or create an account, then the usual tabs. If the server can't be reached, the dialog says so and offers
+  **Retry** or **Continue without**.
+- **No.** The app runs as it did before accounts existed. There is no sign in. Chat uses this install's own id and asks
+  for a name the first time it opens (see [Chat](chat.md#without-the-server)).
+
+The answer is remembered. Change it later in **Settings › Server & account** (the gear in every top bar, see
+[Settings](settings.md)), or ask the assistant ("switch to local mode", "use server mode").
+
+In server mode, a new user taps **Create account** and enters a display name, an email and a password. The display
+name is their name in chat, used across the app and on every device they sign in on. The app then stays signed in
+across restarts and process death, refreshing tokens silently, until the user signs out or the session ends on the
+server. When it does end, **fingerprint sign-in** gets the user back in without typing the password.
+
+| Server question | Sign in | Create account | Enable fingerprint? | Sign in with fingerprint |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="../screenshots/server-mode-dialog.png" width="150" alt="Dialog: Have you started the local server?"> | <img src="../screenshots/auth-login.png" width="150" alt="Sign in screen with email and password"> | <img src="../screenshots/auth-register.png" width="150" alt="Create account form with display name, email and password"> | <img src="../screenshots/auth-biometric-offer.png" width="150" alt="Dialog: Enable fingerprint sign-in?"> | <img src="../screenshots/auth-login-fingerprint.png" width="150" alt="Sign in screen with a Sign in with fingerprint button"> |
+
+The whole server-mode path is in [this clip](../clips/server-mode.gif). More in the [gallery](../screenshots.md#server-question-and-sign-in).
+
+The server side is `server/chat-relay`. Its [README](../../server/chat-relay/README.md) covers the API, the token design
+(Redis sets + Lua), the rate limits and the Postgres schema.
+
+| What | How it behaves |
+| --- | --- |
+| Server question | Asked once, until answered. The app can't be dismissed past it. While the check runs, both buttons are disabled. |
+| Sign in | Email + password. Wrong credentials, too many attempts ("try again in N seconds") and no connection each get their own message. The email field survives process death; the password is never saved. |
+| Create account | Display name (1–24 characters), email, password (8–128 characters). Errors show under their field; "email already in use" under the email. |
+| Fingerprint sign-in | After a password sign in, the app offers **Enable fingerprint sign-in?** (once; "Not now" is remembered). If enabled, the sign-in screen shows **Sign in with fingerprint** and opens the prompt by itself once. Cancelling it returns to the password form. |
+| Staying signed in | The session is restored once when the process starts; a splash shows meanwhile. Requests refresh the access token on their own, shortly before it expires or after a 401. |
+| Session ended | If a refresh is refused (signed out everywhere, refresh token reused or expired), the app signs out locally and shows Sign in, where fingerprint sign-in is offered if it was set up. |
+| Sign out | Settings › Server & account, or chat's person menu. This device: the server ends the session and removes the device's push token. If the server can't be reached, the device signs out anyway. All devices: needs the server to confirm, and also turns fingerprint sign-in off. |
+| Switching to no server | Asks first. It signs out on this device and clears chat, so no account token stays behind while serverless. Fingerprint sign-in is turned off too. |
+| Business tab | Uses the Yelp key the server sends with the tokens. If the server has none, or there is no server, it uses the build's `YELP_API_TOKEN` (a dev-only fallback). |
+
+## Modules
+
+```
+app ──▶ AppRoot renders AppGateState from AuthGateViewModel
+          Splash · AskServerMode (ServerModeDialog) · SignIn (auth NavDisplay) · App (AppFeatureNavigation)
+          │
+feature-auth ──▶ ObserveAppGateUseCase: mode + session + server check ──▶ AppGate (every gate rule is here)
+          │      SetServerModeUseCase: health check before SERVER, sign out before LOCAL
+          │      LoginRoot / RegisterRoot (MVI) ──▶ Login/RegisterUseCase ──▶ StagedSignIn (not active yet)
+          │                                     └─▶ BiometricEnrollmentFlow ──▶ CompleteSignInUseCase ──▶ SessionManager
+          │      Settings › Server & account (ServerSettingsSection) · AuthAssistantSkill
+          └── DeviceRegistrar: server mode + signed in + push token ──▶ PUT /v1/devices/{deviceId}
+core:auth ──▶ ServerModeRepository (AppMode) · SessionManager · AccountService · BiometricCredentialStore
+              AuthHeaderInterceptor · TokenAuthenticator · encrypted session store
+              @AuthenticatedClient OkHttpClient (used by feature-auth's AccountApi and by the chat socket)
+```
+
+- **`core:auth`** (core layer 2): what other features need from the mode and the session without depending on the auth
+  feature.
+  - `AppMode` (`UNSET`, `LOCAL`, `SERVER`), stored in the app DataStore under `app.serverMode`. Features read it
+    through the read-only `AppModeProvider`.
+  - `ModeChangeHook`, a Hilt set that runs on a switch between `LOCAL` and `SERVER`. Chat clears its tables, and the
+    fingerprint credential is deleted.
+  - `SessionManager` holds the session and is the only class that handles tokens.
+  - `SessionStateProvider` / `AccountActions` are the read-only state and account actions (rename, sign out) that chat
+    uses.
+  - `BiometricCredentialStore` (see below).
+  - The OkHttp pieces and the `@AuthenticatedClient` / `@PublicClient` clients.
+  - `SignOutHook`, a Hilt set: each feature wipes its own data on sign out; chat clears its tables and closes the socket.
+  - `DeviceIdRepository`, a random per-install id that the server keys sessions and push tokens by.
+- **`feature-auth`**: the gate and its dialog, the screens, the Server & account settings section, the assistant skill,
+  their use cases (`FlowUseCase`), the Retrofit APIs and DTOs, the repository implementations, the error mapping and
+  the `DeviceRegistrar`.
+- **`feature-auth-api`**: the `AuthRoute.Login` / `AuthRoute.Register` keys, and `AuthAssistantContract` /
+  `AuthRequest.SetServerMode` for the assistant.
+
+### Unidirectional flow
+
+Composables only render state and send actions. ViewModels hold state and turn actions into use case calls. Use cases
+make the decisions:
+
+- `ObserveAppGateUseCase` decides what the app shows.
+- `SetServerModeUseCase` decides whether a switch is allowed. It returns only the saved mode, not a screen.
+- `BiometricOfferRule` decides whether to offer fingerprint sign-in.
+- `CheckLoginFormUseCase` / `CheckRegisterFormUseCase` decide whether a form can be sent.
+
+Observe use cases and command use cases stay separate. A screen's state comes from the observe use case, which
+follows changes from anywhere (another screen, the assistant, a session ending on the server). A command's output only
+drives that action's busy flag and error message. Copying a command's result into the state would show a snapshot that
+goes stale as soon as something else changes. `AuthGateViewModel` therefore takes its state from `ObserveAppGateUseCase`
+alone and ignores a second tap while a mode change runs.
+
+The fingerprint prompt is platform plumbing: the ViewModel sends `ShowBiometricPrompt(cipher)`, the Root shows the
+system prompt (`rememberBiometricPrompt` in `core:presentation`), and the result comes back as `OnBiometricResult`.
+
+## Tokens
+
+| Token | Lifetime | In memory | On disk |
+| --- | --- | --- | --- |
+| Access token (JWT) | 15 min | Yes, read on every request | Encrypted, so a restored process can use it until it expires |
+| Refresh token (opaque) | 30 days, rotated on every use | **No** | Encrypted. Read only inside a refresh, then replaced |
+| Yelp key | Per sign-in | Yes | Encrypted |
+| Password (fingerprint sign-in only) | Until turned off | Only in the sign-in ViewModel, until the sign in completes | Encrypted with a biometric-bound key |
+
+- **At rest**: one serialized `StoredSession`, encrypted with AES-256-GCM. The key is a non-exportable Android
+  Keystore key (`KeystoreSessionCipher`). The ciphertext lives in its own DataStore file (`auth_session`), apart from the
+  app's preferences. If decrypting fails (for example, the key was invalidated), the stored session is deleted and the
+  user signs in again. The AndroidX security-crypto library is deprecated, so it isn't used.
+- **Process death**: memory is empty when the process starts again. `SessionManager` reads and decrypts the store once
+  (`awaitRestored`) and publishes `SignedIn`, and every later read is served from memory.
+- **Refresh, one at a time**: `AuthHeaderInterceptor` adds the bearer token, refreshing first when less than 60 s is
+  left. On a 401, `TokenAuthenticator` refreshes once and retries. Refreshes are serialized by a `Mutex`. A caller passes
+  the token that failed, and if another caller has already replaced it, it gets the new token without a second network
+  call. Refreshing is done over the `@PublicClient`, which has no authenticator, so it can't recurse.
+- **Offline**: a refresh that fails only for lack of a connection keeps the session. The old token is sent, and the
+  server decides.
+- **No server**: there is no session, so the interceptor adds no header and nothing refreshes.
+
+### Retries (idempotency)
+
+A request can succeed while its response is lost. The retry then has to be harmless:
+
+- **Refresh**: if the rotated pair never arrived, the app sends the old refresh token again. The server accepts it
+  once more within 60 s, as long as the new token was never used, instead of treating it as theft and ending the
+  session. Reuse after that still signs the user out.
+- **Register**: each submission of the form gets an `Idempotency-Key` (a UUID). `RegisterViewModel` keeps it in
+  `SavedStateHandle`, so a retry after a timeout or process death sends the same key and gets the account the first
+  attempt created, instead of "An account with this email already exists". Editing the name or email starts a new
+  submission with a new key; changing only the password keeps it, and the server checks the password against that
+  account. A retry while the first attempt still runs shows "Still working on your last attempt"
+  (`AuthError.RequestInProgress`).
+- **Sign in**: the server keeps one session per device and account, so a retried login replaces the earlier session
+  instead of leaving it behind.
+
+Server details are in the [server README](../../server/chat-relay/README.md#retries-and-idempotency).
+
+## Fingerprint sign-in
+
+- **Key**: a separate Keystore key, `auth_biometric_v1` (AES-256-GCM). It is created with
+  `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`, and the prompt asks for
+  `BIOMETRIC_STRONG`. The cipher only works inside a successful prompt (`BiometricPrompt.CryptoObject`), so the password
+  can't be read by anything that merely gets the app's files or process.
+- **Stored**: the email, the IV and the ciphertext, in the `auth_session` DataStore under their own keys. A normal sign
+  out keeps them: that is exactly when they are needed.
+- **Staged sign in**: `LoginUseCase` / `RegisterUseCase` return a `StagedSignIn` and don't activate the session yet. If
+  they did, the gate would swap to the app before the offer could be shown. `BiometricEnrollmentFlow` then runs offer →
+  prompt → `CompleteSignInUseCase`, which saves the encrypted password (when enabled) and activates the session. A
+  cancelled or failed prompt still signs in.
+- **Deleted when**: the user turns it off in Settings, signs out of all devices, or switches mode. It is also deleted
+  when fingerprints change (the key is invalidated; the user is told and signs in with the password once), and when the
+  server rejects the saved password (changed elsewhere).
+- `MainActivity` is a `FragmentActivity`, because `BiometricPrompt` needs one.
+
+## Configuration
+
+| Key | Default | |
+| --- | --- | --- |
+| `AUTH_API_BASE_URL` | `http://10.0.2.2:8080/` (in `local.defaults.properties`) | The relay server's base URL, also checked by the server question; override in `local.properties`. Must end with `/` |
+
+Debug builds allow plain `http://` to `10.0.2.2`, `localhost` and `127.0.0.1`. Release builds need `https://`.
+
+## Tests
+
+- **`core:auth`**: `SessionManagerTest`: restoring once per process, a dropped expired session, proactive refresh and
+  saving the rotated pair, two concurrent refreshes making one call, sign out on a refused refresh (hooks run), keeping
+  the session offline, the Yelp key in memory, rename. `TokenAuthenticatorTest` (MockWebServer): the header from memory,
+  refresh-and-retry on 401, giving up and signing out when the refresh fails, at most one retry.
+  `ServerModeRepositoryTest`: the choice is remembered, hooks run only between `LOCAL` and `SERVER`, and a failing hook
+  doesn't block the switch.
+- **`feature-auth`**:
+  - `ServerModeUseCasesTest`: the gate from question to sign in to the app; an unreachable server leaves the mode
+    unset; switching to no server signs out first, and waits for a session that is still loading; a check cut short
+    by a closed screen resets "checking"; the assistant command and its answers.
+  - `AuthUseCasesTest`: staging before the session starts, validation before any network call, the device id, the
+    offer rule, turning fingerprint sign-in off and on.
+  - `LoginViewModelTest`: the offer before the session starts, enrollment saving the password, declining, a cancelled
+    prompt, the automatic prompt once (also after process death), a cancelled sign-in prompt, changed fingerprints, a
+    password changed elsewhere, and process death keeping everything but the password. `RegisterViewModelTest` covers
+    the same flow for registration, plus the Idempotency-Key: the same key on a retry and after process death, a new
+    key after editing the name or email, and the in-progress answer.
+  - `AuthRemoteRepositoryImplTest` (MockWebServer): the wire format, error codes, and the `Idempotency-Key` header.
+  - Compose (Robolectric): the screens, the fingerprint button and offer, `ServerModeDialog`, the settings section.
+  - The biometric tests use a `FakeBiometricStore`. The Keystore and the system prompt need a device.
+- **`app`** (JVM): `AuthGateViewModelTest`: a fresh install asks instead of staying on the splash; saved answers
+  open straight through; checking, then sign in, then the app once signed in elsewhere; unreachable, retry and continue
+  without; following Settings, the assistant and a session ending; a loading session; a second tap ignored.
+- **`app`** (instrumented): `SignedInRule` chooses server mode and signs a test account in before the activity starts.
+  `ServerModeGateTest` (with `ServerModeRule`) answers the first-launch question with No and opens Settings from the
+  gear.
+- **Server**: `npm test`, see the [server README](../../server/chat-relay/README.md).

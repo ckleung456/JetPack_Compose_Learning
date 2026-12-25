@@ -16,6 +16,8 @@ import com.example.feature.country.api.CountryAssistantContract
 import com.example.feature.country.assistant.CountryAssistantSkill
 import com.example.feature.doordash.api.DoordashAssistantContract
 import com.example.feature.doordash.assistant.DoordashAssistantSkill
+import com.example.feature.auth.assistant.AuthAssistantSkill
+import com.example.feature.auth.api.AuthAssistantContract
 import com.example.feature.video.api.VideoAssistantContract
 import com.example.feature.video.assistant.VideoAssistantSkill
 import org.junit.Assert.assertEquals
@@ -29,7 +31,7 @@ import org.junit.Test
  */
 class AssistantGoldenTest {
     private val catalog = AssistantCatalog(
-        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill())
+        setOf(GlobalAssistantSkill(), CountryAssistantSkill(), BusinessAssistantSkill(), DoordashAssistantSkill(), VideoAssistantSkill(), AuthAssistantSkill())
     )
     private val resolver = FtsIntentResolver(catalog, ResolverConfig())
 
@@ -48,6 +50,7 @@ class AssistantGoldenTest {
     private val b = BusinessAssistantContract
     private val d = DoordashAssistantContract
     private val v = VideoAssistantContract
+    private val a = AuthAssistantContract
 
     private val executeCases = listOf(
         // Opening sections: many verbs, synonyms, typos, from any screen
@@ -157,6 +160,14 @@ class AssistantGoldenTest {
         case("turn on video autoplay", COUNTRIES, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "on"),
         case("disable autoplay", null, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "off"),
         case("autoplay on", VIDEO, v.SET_AUTOPLAY, v.PARAM_AUTOPLAY to "on"),
+
+        // Settings and the server mode
+        case("open settings", COUNTRIES, g.OPEN_FEATURE, g.PARAM_DESTINATION to "settings"),
+        case("show the settings", VIDEO, g.OPEN_FEATURE, g.PARAM_DESTINATION to "settings"),
+        case("switch to local mode", COUNTRIES, a.SET_SERVER_MODE, a.PARAM_MODE to "local"),
+        case("use server mode", null, a.SET_SERVER_MODE, a.PARAM_MODE to "server"),
+        case("turn off server mode", BUSINESS, a.SET_SERVER_MODE, a.PARAM_MODE to "local"),
+        case("switch to offline mode", VIDEO, a.SET_SERVER_MODE, a.PARAM_MODE to "local"),
 
         // Held out: written after tuning, to check the resolver generalizes
         case("could you show me pizza places", BUSINESS, b.FILTER, b.PARAM_CATEGORY to "pizza"),

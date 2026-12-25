@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import com.example.feature.chat.R
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 
 /** The rooms screen's dialogs. Stateless: everything comes from [dialog]. */
 @Composable
@@ -30,12 +31,13 @@ fun ChatRoomsDialogHost(
     when (dialog) {
         is ChatRoomsDialog.EditName -> InputDialog(
             title = stringResource(R.string.chat_name_title),
-            message = stringResource(if (dialog.isRequired) R.string.chat_name_required_message else R.string.chat_name_message),
+            message = stringResource(R.string.chat_name_message),
             label = stringResource(R.string.chat_name_label),
             input = dialog.input,
             confirmLabel = stringResource(R.string.chat_save),
-            dismissLabel = stringResource(if (dialog.isRequired) R.string.chat_not_now else R.string.chat_cancel),
-            canConfirm = dialog.input.isNotBlank(),
+            dismissLabel = stringResource(if (dialog.isRequired) R.string.chat_leave else R.string.chat_cancel),
+            canConfirm = dialog.input.isNotBlank() && !dialog.isSubmitting,
+            isBusy = dialog.isSubmitting,
             onInputChange = onInputChange,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
@@ -60,6 +62,18 @@ fun ChatRoomsDialogHost(
             title = stringResource(R.string.chat_room_exists_title),
             message = stringResource(R.string.chat_room_exists_message, dialog.room.roomName),
             confirmLabel = stringResource(R.string.chat_join),
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+        )
+
+        is ChatRoomsDialog.ConfirmSignOut -> ConfirmDialog(
+            title = stringResource(if (dialog.everywhere) R.string.chat_sign_out_everywhere_title else R.string.chat_sign_out_title),
+            message = stringResource(
+                if (dialog.everywhere) R.string.chat_sign_out_everywhere_message else R.string.chat_sign_out_message
+            ),
+            confirmLabel = stringResource(if (dialog.everywhere) R.string.chat_sign_out_everywhere else R.string.chat_sign_out),
+            isDestructive = true,
+            isBusy = dialog.isSubmitting,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )
@@ -111,7 +125,8 @@ private fun InputDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = canConfirm, modifier = Modifier.testTag(ChatTestTags.DIALOG_CONFIRM)) {
+            TextButton(onClick = onConfirm, enabled = canConfirm, modifier = Modifier.testTag(
+                ChatTestTags.DIALOG_CONFIRM)) {
                 if (isBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Text(confirmLabel)
             }
@@ -130,21 +145,28 @@ private fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     isDestructive: Boolean = false,
+    isBusy: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.testTag(ChatTestTags.DIALOG_CONFIRM)) {
-                Text(
-                    confirmLabel,
-                    color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+            TextButton(onClick = onConfirm, enabled = !isBusy, modifier = Modifier.testTag(
+                ChatTestTags.DIALOG_CONFIRM)) {
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        confirmLabel,
+                        color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag(ChatTestTags.DIALOG_DISMISS)) {
+            TextButton(onClick = onDismiss, enabled = !isBusy, modifier = Modifier.testTag(
+                ChatTestTags.DIALOG_DISMISS)) {
                 Text(stringResource(R.string.chat_cancel))
             }
         },

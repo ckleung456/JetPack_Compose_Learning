@@ -5,14 +5,19 @@ import kotlinx.serialization.Serializable
 
 /*
  * Wire protocol with the chat relay server (server/chat-relay). Every frame is a JSON object whose "type" field picks
- * the frame. Version 1. Unknown frame types and fields are ignored, so either side can add to the protocol.
+ * the frame. Version 2: the socket is opened with the account's access token (Authorization header), so the server
+ * takes the user id and name from the account; messages carry a per-room sequence number [ServerFrame.Msg.seq] that
+ * orders them and is the sync cursor. Unknown frame types and fields are ignored, so either side can add to the protocol.
  */
 
 /** Frames the app sends. */
 @Serializable
 sealed interface ClientFrame {
 
-    /** First frame on every connection. [rooms] replaces the server's list of rooms this user is in. */
+    /**
+     * First frame on every connection. [rooms] replaces the server's list of rooms this user is in. [userId] and [name]
+     * are only read by a server in anonymous mode; an authenticated socket gets both from the account.
+     */
     @Serializable
     @SerialName("hello")
     data class Hello(val userId: String, val name: String, val rooms: List<RoomDto>, val v: Int = PROTOCOL_VERSION) :
@@ -73,12 +78,14 @@ sealed interface ServerFrame {
         val senderName: String,
         val text: String,
         val sentAt: Long,
+        /** Position in the room: strictly increasing (may skip). Null only from a protocol v1 server. */
+        val seq: Long? = null,
     ) : ServerFrame
 
     /** The server stored message [id] at [sentAt]. */
     @Serializable
     @SerialName("ack")
-    data class Ack(val id: String, val sentAt: Long) : ServerFrame
+    data class Ack(val id: String, val sentAt: Long, val seq: Long? = null) : ServerFrame
 
     @Serializable
     @SerialName("search_result")
@@ -91,13 +98,28 @@ sealed interface ServerFrame {
 
     @Serializable
     @SerialName("error")
-    data class Error(val reqId: String? = null, val code: String, val message: String? = null) : ServerFrame
+    data class Error(
+        val reqId: String? = null,
+        /** The message a `send` error is about (e.g. [CODE_RATE_LIMITED]). */
+        val id: String? = null,
+        val code: String,
+        val message: String? = null,
+        val retryAfterMs: Long? = null,
+    ) : ServerFrame {
+        companion object {
+            const val CODE_RATE_LIMITED = "rate_limited"
+        }
+    }
 }
 
 @Serializable
 data class RoomDto(val roomId: String, val roomName: String)
 
+/**
+ * Where to resume a room: after [sinceSeq] (v2), or after the server time [since] for messages stored before sequence
+ * numbers existed. The server uses [sinceSeq] when it is set.
+ */
 @Serializable
-data class SyncCursor(val roomId: String, val since: Long)
+data class SyncCursor(val roomId: String, val since: Long? = null, val sinceSeq: Long? = null)
 
-const val PROTOCOL_VERSION = 1
+const val PROTOCOL_VERSION = 2

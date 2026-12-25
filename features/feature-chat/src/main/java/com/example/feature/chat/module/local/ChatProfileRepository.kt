@@ -1,50 +1,74 @@
 package com.example.feature.chat.module.local
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.core.IOException
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.auth.mode.AppMode
+import com.example.auth.mode.AppModeProvider
+import com.example.auth.model.SessionState
+import com.example.auth.session.SessionStateProvider
+import com.example.feature.chat.model.domain.ChatIdentity
 import com.example.feature.chat.model.domain.ChatProfile
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import java.util.UUID
+import kotlinx.coroutines.flow.mapNotNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** This install's chat identity, in the app's shared DataStore. */
+/** Who "I" am in chat. */
+interface ChatProfileRepository {
+    val identity: Flow<ChatIdentity>
+
+    /** Emits only while the identity is complete. */
+    val profile: Flow<ChatProfile>
+
+    /** Suspends until the identity is complete. */
+    suspend fun current(): ChatProfile = profile.first()
+
+    companion object {
+        /** Same limit as the server's (LIMITS.senderNameLength). */
+        const val MAX_NAME_LENGTH = 24
+    }
+}
+
+/**
+ * The identity for the current mode: the signed-in account with the server (its id, and the name chosen at
+ * registration, the same on every device), or this install's own id and name without it.
+ */
 @Singleton
-class ChatProfileRepository @Inject constructor(
-    private val dataStore: DataStore<Preferences>,
-) {
-    /** Emits once a user id exists, creating it on first collection. */
-    val profile: Flow<ChatProfile> = dataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { prefs ->
-            val id = prefs[USER_ID] ?: ensureUserId()
-            ChatProfile(userId = id, displayName = prefs[DISPLAY_NAME]?.takeIf { it.isNotBlank() })
+class ModeAwareChatProfileRepository @Inject constructor(
+    private val modes: AppModeProvider,
+    private val sessions: SessionStateProvider,
+    private val local: LocalChatProfileRepository,
+) : ChatProfileRepository {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val identity: Flow<ChatIdentity> = modes.mode
+        .distinctUntilChanged()
+        .flatMapLatest { mode ->
+            when (mode) {
+                AppMode.LOCAL -> local.profile.map { profile ->
+                    val name = profile.displayName
+                    if (name == null) {
+                        ChatIdentity.NeedsName
+                    } else {
+                        ChatIdentity.Ready(ChatProfile(profile.userId, name), isAccount = false)
+                    }
+                }
+                AppMode.SERVER -> sessions.state.map { session ->
+                    val user = (session as? SessionState.SignedIn)?.user
+                    if (user == null) {
+                        ChatIdentity.Unavailable
+                    } else {
+                        ChatIdentity.Ready(ChatProfile(user.id, user.displayName), isAccount = true)
+                    }
+                }
+                AppMode.UNSET -> flowOf(ChatIdentity.Unavailable)
+            }
         }
         .distinctUntilChanged()
 
-    suspend fun current(): ChatProfile = profile.first()
-
-    suspend fun setDisplayName(name: String) {
-        dataStore.edit { it[DISPLAY_NAME] = name.trim() }
-    }
-
-    private suspend fun ensureUserId(): String {
-        var id = ""
-        dataStore.edit { prefs -> id = prefs[USER_ID] ?: UUID.randomUUID().toString().also { prefs[USER_ID] = it } }
-        return id
-    }
-
-    companion object {
-        const val MAX_NAME_LENGTH = 24
-        private val USER_ID = stringPreferencesKey("chat.userId")
-        private val DISPLAY_NAME = stringPreferencesKey("chat.displayName")
-    }
+    override val profile: Flow<ChatProfile> = identity.mapNotNull { (it as? ChatIdentity.Ready)?.profile }.distinctUntilChanged()
 }

@@ -1,0 +1,149 @@
+import type { IncomingMessage } from "node:http";
+import type { FastifyInstance } from "fastify";
+import type { WebSocketServer } from "ws";
+import type { Config } from "./config.js";
+import { createJwtCodec } from "./auth/jwt.js";
+import { PasswordHasher } from "./auth/password.js";
+import { MemoryIdempotencyStore, RedisIdempotencyStore } from "./auth/idempotency.js";
+import { MemorySessionStore, RedisSessionStore } from "./auth/sessions.js";
+import { TokenService } from "./auth/tokens.js";
+import { buildApp } from "./http/app.js";
+import { attachWebSocket } from "./http/ws.js";
+import { Hub } from "./hub.js";
+import { connectRedis } from "./infra/redis.js";
+import { FcmSender, HmsSender, JPushSender, RoutingPushSender, type PushSender } from "./push.js";
+import { MemoryRateLimiter, RedisRateLimiter } from "./ratelimit/index.js";
+import { MemorySeq, RedisSeq } from "./seq/index.js";
+import { createStores } from "./store/index.js";
+
+export interface Relay {
+  app: FastifyInstance;
+  wss: WebSocketServer;
+  hub: Hub;
+  /** Which implementation backs each part: real infrastructure, or the local fallback. */
+  modes: { db: "postgres" | "sqlite"; redis: "redis" | "memory"; jwt: "jose" | "mock"; push: string };
+  close(): Promise<void>;
+}
+
+export interface RelayOverrides {
+  push?: PushSender;
+  now?: () => number;
+  logger?: boolean;
+}
+
+/**
+ * Wires the server from [config], choosing for each dependency the real thing when it is configured and available,
+ * else its local stand-in:
+ *
+ *   storage   Postgres (DATABASE_URL + pg)    else SQLite file (DB_PATH)
+ *   sessions  Redis (REDIS_URL + ioredis)     else in-memory
+ *   limits    Redis                           else in-memory
+ *   idem keys Redis                           else in-memory (register's Idempotency-Key)
+ *   seq       Redis INCR, DB-persisted        else in-memory counter, DB-persisted
+ *   tokens    signed JWT (JWT_SECRET + jose)  else unsigned mock tokens (refused in production)
+ */
+export async function createRelay(config: Config, overrides: RelayOverrides = {}): Promise<Relay> {
+  if (config.production && !config.authRequired) throw new Error("AUTH_REQUIRED=false is not allowed in production");
+
+  const stores = await createStores(config);
+  if (stores.kind === "postgres" && !config.authRequired) {
+    await stores.close();
+    // Anonymous ids are arbitrary strings; the Postgres schema keys users by uuid.
+    throw new Error("AUTH_REQUIRED=false (anonymous mode) only works with the SQLite store");
+  }
+  const redis = await connectRedis(config.redisUrl, config.production);
+  const jwt = await createJwtCodec(config.jwtSecret, config.jwtIssuer, config.production);
+
+  const sessions = redis ? new RedisSessionStore(redis) : new MemorySessionStore();
+  const limiter = redis ? new RedisRateLimiter(redis) : new MemoryRateLimiter();
+  const idempotency = redis ? new RedisIdempotencyStore(redis) : new MemoryIdempotencyStore();
+  const floor = (roomId: string) => stores.chat.lastSeq(roomId);
+  const seq = redis ? new RedisSeq(redis, floor) : new MemorySeq(floor);
+  const tokens = new TokenService(jwt, sessions, stores.users, {
+    accessTtlS: config.accessTtlS,
+    refreshTtlS: config.refreshTtlS,
+    refreshReuseGraceMs: config.refreshReuseGraceS * 1000,
+    yelpApiKey: config.yelpApiKey,
+  });
+  const push = overrides.push ?? pushFromEnv();
+
+  const hub = new Hub({
+    store: stores.chat,
+    devices: stores.devices,
+    push,
+    seq,
+    limiter,
+    authRequired: config.authRequired,
+    now: overrides.now,
+  });
+
+  const modes = {
+    db: stores.kind,
+    redis: redis ? ("redis" as const) : ("memory" as const),
+    jwt: jwt.kind,
+    push: overrides.push ? "custom" : pushNames(),
+  };
+  const app = await buildApp({
+    stores,
+    tokens,
+    passwords: new PasswordHasher(config.scryptCost),
+    limiter,
+    idempotency,
+    hub,
+    modes,
+    readiness: redis ? async () => void (await redis.ping()) : undefined,
+    trustProxy: config.trustProxy,
+    now: overrides.now,
+    logger: overrides.logger,
+  });
+  const clientIp = (req: IncomingMessage) => {
+    const forwarded = config.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "";
+    return forwarded || req.socket.remoteAddress || "unknown";
+  };
+  const wss = attachWebSocket(app.server, {
+    hub,
+    tokens,
+    users: stores.users,
+    limiter,
+    authRequired: config.authRequired,
+    clientIp,
+  });
+
+  return {
+    app,
+    wss,
+    hub,
+    modes,
+    async close() {
+      wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));
+      wss.close();
+      await app.close();
+      await redis?.quit().catch(() => {});
+      await stores.close();
+    },
+  };
+}
+
+let senders: Record<string, PushSender> | undefined;
+
+function pushSenders(): Record<string, PushSender> {
+  if (senders) return senders;
+  senders = {};
+  if (process.env.GOOGLE_APPLICATION_CREDENTIALS) senders.fcm = new FcmSender();
+  if (process.env.HMS_APP_ID && process.env.HMS_CLIENT_SECRET) {
+    senders.hms = new HmsSender(process.env.HMS_APP_ID, process.env.HMS_CLIENT_SECRET);
+  }
+  if (process.env.JPUSH_APP_KEY && process.env.JPUSH_MASTER_SECRET) {
+    senders.jpush = new JPushSender({
+      appKey: process.env.JPUSH_APP_KEY,
+      masterSecret: process.env.JPUSH_MASTER_SECRET,
+      androidPackage: process.env.ANDROID_PACKAGE || "com.example.myapplication",
+      xiaomiChannelId: process.env.JPUSH_XIAOMI_CHANNEL_ID || undefined,
+      oppoChannelId: process.env.JPUSH_OPPO_CHANNEL_ID || undefined,
+    });
+  }
+  return senders;
+}
+
+const pushFromEnv = () => new RoutingPushSender(pushSenders());
+const pushNames = () => Object.keys(pushSenders()).join(",") || "disabled";

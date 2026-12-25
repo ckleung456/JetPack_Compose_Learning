@@ -85,5 +85,6 @@ class AssistantActionExecutor @Inject constructor(
         AppDestination.DOORDASH -> R.string.assistant_opened_doordash
         AppDestination.BUSINESS -> R.string.assistant_opened_business
         AppDestination.VIDEO -> R.string.assistant_opened_videos
+        AppDestination.SETTINGS -> R.string.assistant_opened_settings
     }
 }

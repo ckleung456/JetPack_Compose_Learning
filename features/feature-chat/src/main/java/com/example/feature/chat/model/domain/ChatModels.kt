@@ -38,11 +38,33 @@ enum class MessageStatus {
     FAILED,
 }
 
+/** Who "I" am in chat: the signed-in account (server mode), or this install's own identity (no server). */
 data class ChatProfile(
-    /** Stable random id for this install; identifies "my" messages. */
+    /** The account id, or this install's random id; identifies "my" messages. */
     val userId: String,
-    /** Shown to others with each message. Null until the user sets one. */
-    val displayName: String?,
+    /** Shown to others with each message; chosen at registration (or on first use without a server). */
+    val displayName: String,
+)
+
+/** Where the chat identity stands. */
+sealed interface ChatIdentity {
+    /** Server mode with no one signed in (the app is on the sign-in screen). */
+    data object Unavailable : ChatIdentity
+
+    /** No server, and no name chosen yet: chat asks for one before anything else. */
+    data object NeedsName : ChatIdentity
+
+    /** [isAccount]: the signed-in account, which can sign out; otherwise the local identity. */
+    data class Ready(val profile: ChatProfile, val isAccount: Boolean) : ChatIdentity
+}
+
+/** What the room list shows about "me". Built by `ObserveChatAccountUseCase`. */
+data class ChatAccount(
+    val displayName: String,
+    /** Ask for a name, and don't let chat be used before. */
+    val needsName: Boolean,
+    /** Offer "Sign out" and "Sign out of all devices". */
+    val canSignOut: Boolean,
 )
 
 enum class ConnectionState { DISCONNECTED, CONNECTING, CONNECTED }

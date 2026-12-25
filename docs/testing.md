@@ -2,7 +2,22 @@
 
 [← Back to README](../README.md)
 
-How the tests are written and what they cover. The commands to run them are in the [README](../README.md#testing).
+How to run the tests, how they are written, and what they cover.
+
+## Running the tests
+
+| Kind | Where | Runs on | Command |
+| --- | --- | --- | --- |
+| Unit tests | `<module>/src/test` | JVM | `./gradlew testDebugUnitTest` |
+| Build logic tests (module dependency rules) | `build-logic/convention/src/test` | JVM | `./gradlew :build-logic:convention:test` |
+| UI tests (Compose + Robolectric) | `<module>/src/test` (`*UiTest.kt`) | JVM, no device | `./gradlew testDebugUnitTest` |
+| Component instrumented tests (Compose) | `features/feature-business/src/androidTest` | Emulator or device | `./gradlew :feature-business:connectedDebugAndroidTest` |
+| End-to-end instrumented tests (Compose + Espresso), Room migration test | `app/src/androidTest` | Emulator or device | `./gradlew :app:connectedDebugAndroidTest` |
+| Relay server tests (vitest) | `server/chat-relay/test` | Node | `cd server/chat-relay && npm test` |
+
+Run a single module with e.g. `./gradlew :feature-business:testDebugUnitTest`. Reports are written to `<module>/build/reports/tests/testDebugUnitTest/index.html` (JVM) and `app/build/reports/androidTests/connected/debug/index.html` (instrumented).
+
+`connectedDebugAndroidTest` runs on **every** attached device. To use just one, set `ANDROID_SERIAL` (e.g. `ANDROID_SERIAL=emulator-5556 ./gradlew :feature-business:connectedDebugAndroidTest :app:connectedDebugAndroidTest`). Installing needs some free space on the device: an emulator with an almost-full `/data` fails with `install-create ... Unknown failure`.
 
 ## Unit test approach
 

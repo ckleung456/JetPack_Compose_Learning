@@ -42,7 +42,7 @@ abstract class BaseAssistantAppFunctionService : AppFunctionService() {
     /**
      * Opens a section of the app.
      *
-     * @param feature The section: "countries", "doordash", "business" or "videos" (synonyms like "restaurants", "yelp" or "clips" work).
+     * @param feature The section: "countries", "doordash", "business", "videos" or "settings" (synonyms like "restaurants", "yelp" or "clips" work).
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun openFeature(feature: String): AssistantFunctionResult = call { functions.openFeature(feature) }
@@ -149,6 +149,15 @@ abstract class BaseAssistantAppFunctionService : AppFunctionService() {
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun setVideoAutoplay(enabled: Boolean): AssistantFunctionResult = call { functions.setVideoAutoplay(enabled) }
+
+    /**
+     * Switches between using the local relay server (sign in, chat with others) and running without it. Switching
+     * to no server signs out on this device. Fails if the server can't be reached.
+     *
+     * @param mode "server" or "local".
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun setServerMode(mode: String): AssistantFunctionResult = call { functions.setServerMode(mode) }
 
     /**
      * Reloads a section's list.

@@ -7,7 +7,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import com.example.feature.chat.api.ChatRoute
-import com.example.feature.chat.ui.components.ChatTestTags
+import com.example.feature.chat.model.domain.tests.ChatTestTags
 import com.example.feature.chat.ui.room.ChatRoomRoot
 import com.example.feature.chat.ui.room.ChatRoomViewModel
 import com.example.feature.chat.ui.rooms.ChatRoomsRoot

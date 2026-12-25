@@ -67,6 +67,11 @@ dependencies {
     implementation(project(":feature-chat-api"))
     implementation(project(":core:push"))
     implementation(project(":core:shared-lib"))
+    implementation(project(":core:auth"))
+    implementation(project(":feature-auth"))
+    implementation(project(":feature-auth-api"))
+    implementation(project(":feature-settings"))
+    implementation(project(":feature-settings-api"))
 
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

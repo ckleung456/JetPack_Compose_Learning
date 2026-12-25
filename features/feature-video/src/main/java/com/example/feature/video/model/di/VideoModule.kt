@@ -9,6 +9,8 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.example.domain.assistant.AssistantSkill
 import com.example.feature.video.assistant.VideoAssistantSkill
+import com.example.feature.video.ui.settings.VideoSettingsSection
+import com.example.presentation.settings.SettingsSection
 import com.example.feature.video.module.domain.FeedConfig
 import com.example.feature.video.module.domain.VideoRepository
 import com.example.feature.video.module.domain.VideoRepositoryImpl
@@ -53,6 +55,10 @@ abstract class VideoModule {
     @Binds
     @IntoSet
     abstract fun bindAssistantSkill(impl: VideoAssistantSkill): AssistantSkill
+
+    @Binds
+    @IntoSet
+    abstract fun bindSettingsSection(impl: VideoSettingsSection): SettingsSection
 
     companion object {
         @Provides

@@ -45,8 +45,16 @@ interface ChatDao {
     @Query("SELECT * FROM chat_rooms")
     suspend fun getRooms(): List<ChatRoomEntity>
 
-    /** Newest first, for a bottom-anchored (reversed) list. */
-    @Query("SELECT * FROM chat_messages WHERE roomId = :roomId ORDER BY sentAt DESC")
+    /**
+     * Newest first, for a bottom-anchored (reversed) list. Messages still on their way (no seq yet) are newest; the
+     * rest follow the server's order (seq), and messages from before sequence numbers (null seq) by time, oldest last.
+     */
+    @Query(
+        """
+        SELECT * FROM chat_messages WHERE roomId = :roomId
+        ORDER BY (seq IS NULL AND status != 'SENT') DESC, seq DESC, sentAt DESC
+        """
+    )
     fun observeMessages(roomId: String): Flow<List<ChatMessageEntity>>
 
     @Query("SELECT * FROM chat_messages WHERE id = :id")
@@ -76,8 +84,9 @@ interface ChatDao {
         return true
     }
 
-    @Query("UPDATE chat_messages SET status = :status, sentAt = :sentAt WHERE id = :id")
-    suspend fun updateStatusAndTime(id: String, status: MessageStatus, sentAt: Long)
+    /** The server acked (or echoed back) our message: it is sent, at the server's time and position. */
+    @Query("UPDATE chat_messages SET status = :status, sentAt = :sentAt, seq = COALESCE(:seq, seq) WHERE id = :id")
+    suspend fun updateStatusAndTime(id: String, status: MessageStatus, sentAt: Long, seq: Long?)
 
     /** Changes the status only if it is still [expected]; returns the rows changed. */
     @Query("UPDATE chat_messages SET status = :status WHERE id = :id AND status = :expected")
@@ -100,6 +109,10 @@ interface ChatDao {
     @Query("SELECT MAX(sentAt) FROM chat_messages WHERE roomId = :roomId AND status = 'SENT'")
     suspend fun latestServerTime(roomId: String): Long?
 
+    /** The highest sequence number stored for the room: where a protocol v2 sync resumes. */
+    @Query("SELECT MAX(seq) FROM chat_messages WHERE roomId = :roomId")
+    suspend fun latestSeq(roomId: String): Long?
+
     @Query("DELETE FROM chat_messages WHERE roomId = :roomId")
     suspend fun deleteMessages(roomId: String)
 
@@ -110,5 +123,18 @@ interface ChatDao {
     suspend fun deleteRoom(roomId: String) {
         deleteMessages(roomId)
         deleteRoomRow(roomId)
+    }
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun deleteAllMessages()
+
+    @Query("DELETE FROM chat_rooms")
+    suspend fun deleteAllRooms()
+
+    /** Everything chat stored: on sign out, so the next account on this device starts empty. */
+    @Transaction
+    suspend fun clearAll() {
+        deleteAllMessages()
+        deleteAllRooms()
     }
 }

@@ -24,6 +24,7 @@ tasks.withType<Test>().configureEach { jvmArgs(JPUSH_ROBOLECTRIC_JVM_ARGS) }
 dependencies {
     implementation(project(":feature-chat-api"))
     implementation(project(":core:push"))
+    implementation(project(":core:auth"))
 
     implementation(libs.kotlinx.immutable)
     implementation(libs.kotlinx.serialization.json)

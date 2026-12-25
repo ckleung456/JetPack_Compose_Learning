@@ -23,6 +23,9 @@ import javax.inject.Singleton
 interface ChatNotifier {
     fun showMessage(roomName: String, message: ChatMessage)
     fun cancel(roomId: String)
+
+    /** Removes every chat notification (on sign out). */
+    fun cancelAll()
 }
 
 @Singleton
@@ -61,6 +64,10 @@ class AndroidChatNotifier @Inject constructor(
     }
 
     override fun cancel(roomId: String) = manager.cancel(roomId, NOTIFICATION_ID)
+
+    override fun cancelAll() {
+        manager.activeNotifications.filter { it.id == NOTIFICATION_ID }.forEach { manager.cancel(it.tag, NOTIFICATION_ID) }
+    }
 
     private fun canNotify(): Boolean =
         manager.areNotificationsEnabled() &&

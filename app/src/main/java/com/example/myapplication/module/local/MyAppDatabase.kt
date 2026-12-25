@@ -16,7 +16,7 @@ import com.example.feature.doordash.module.domain.RestaurantLikedDb
         ChatRoomEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class MyAppDatabase : RoomDatabase() {
@@ -39,6 +39,24 @@ abstract class MyAppDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_chat_messages_roomId_sentAt` ON `chat_messages` (`roomId`, `sentAt`)"
+                )
+            }
+        }
+
+        /**
+         * Chat moves to accounts and server sequence numbers (protocol v2): messages gain `seq`.
+         *
+         * The chat rows stored so far belong to the old anonymous identity (a random id per install), which no account
+         * owns: "my" messages would show as someone else's, and the server no longer knows those memberships. So they
+         * are cleared; the user signs in and joins rooms again. Liked restaurants are kept.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM `chat_messages`")
+                db.execSQL("DELETE FROM `chat_rooms`")
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `seq` INTEGER")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chat_messages_roomId_seq` ON `chat_messages` (`roomId`, `seq`)"
                 )
             }
         }

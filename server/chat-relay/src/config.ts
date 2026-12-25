@@ -1,0 +1,66 @@
+/**
+ * Environment configuration. Every external dependency is optional: when its variable is missing (or its npm package
+ * isn't installed, or it can't be reached in development) the server falls back to a local stand-in so it still runs
+ * on a laptop with nothing but Node. See README "Modes".
+ */
+export interface Config {
+  port: number;
+  production: boolean;
+  /** SQLite file used when Postgres isn't configured (the original local store). */
+  dbPath: string;
+  /** postgres://user:pass@host:5432/db — enables the partitioned Postgres store. */
+  databaseUrl?: string;
+  /** redis://host:6379 — enables Redis sessions, rate limits and per-room sequences. */
+  redisUrl?: string;
+  /** HS256 secret, at least 32 bytes. Together with the `jose` package, enables real signed JWTs. */
+  jwtSecret?: string;
+  jwtIssuer: string;
+  accessTtlS: number;
+  refreshTtlS: number;
+  /** Seconds a just-rotated refresh token still counts as a retry of a lost response (0 = off). See SessionStore. */
+  refreshReuseGraceS: number;
+  /** Yelp Fusion key handed to signed-in clients for the Business tab (see TokenService). */
+  yelpApiKey?: string;
+  /**
+   * true (default): REST and the WebSocket need a bearer token, and the user id comes from it.
+   * false: the original anonymous mode, where `hello.userId` is trusted. For the old peer script and local tests only.
+   */
+  authRequired: boolean;
+  /** Behind a reverse proxy: trust X-Forwarded-For for the client IP that rate limits key on. */
+  trustProxy: boolean;
+  /** scrypt cost (N). 2^15 in production; tests lower it to stay fast. */
+  scryptCost: number;
+}
+
+const blankToUndefined = (v: string | undefined) => (v && v.trim() ? v.trim() : undefined);
+const int = (v: string | undefined, fallback: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+};
+/** Like [int], but 0 is a valid value (e.g. to turn a feature off). */
+const nonNegativeInt = (v: string | undefined, fallback: number) => {
+  if (v === undefined || v.trim() === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+};
+const bool = (v: string | undefined, fallback: boolean) =>
+  v === undefined || v === "" ? fallback : ["1", "true", "yes", "on"].includes(v.toLowerCase());
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return {
+    port: int(env.PORT, 8080),
+    production: env.NODE_ENV === "production",
+    dbPath: env.DB_PATH ?? "./data/chat.db",
+    databaseUrl: blankToUndefined(env.DATABASE_URL),
+    redisUrl: blankToUndefined(env.REDIS_URL),
+    jwtSecret: blankToUndefined(env.JWT_SECRET),
+    jwtIssuer: env.JWT_ISSUER || "chat-relay",
+    accessTtlS: int(env.ACCESS_TTL_S, 15 * 60),
+    refreshTtlS: int(env.REFRESH_TTL_S, 30 * 24 * 60 * 60),
+    refreshReuseGraceS: nonNegativeInt(env.REFRESH_REUSE_GRACE_S, 60),
+    yelpApiKey: blankToUndefined(env.YELP_API_KEY),
+    authRequired: bool(env.AUTH_REQUIRED, true),
+    trustProxy: bool(env.TRUST_PROXY, false),
+    scryptCost: int(env.SCRYPT_COST, 1 << 15),
+  };
+}

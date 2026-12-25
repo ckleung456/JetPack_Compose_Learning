@@ -1,0 +1,50 @@
+# Local Postgres + Redis, to run the relay the way production does:
+#
+#   docker compose up -d
+#   DATABASE_URL=postgres://chat:chat@localhost:5432/chat REDIS_URL=redis://localhost:6379 \
+#   JWT_SECRET=$(openssl rand -base64 48) npm run db:migrate && npm run dev
+#
+# Add `--profile relay` to also run the relay itself in a container against them.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: chat
+      POSTGRES_DB: chat
+    ports: ["5432:5432"]
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    # AOF so sessions survive a restart; sequence counters are reseeded from Postgres if they don't.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  relay:
+    profiles: [relay]
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://chat:chat@postgres:5432/chat
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (at least 32 bytes)}
+      YELP_API_KEY: ${YELP_API_KEY:-}
+    # Migrations are a separate step in production; run them first, then the server.
+    command: ["sh", "-c", "node dist/db/migrate-cli.js && node dist/index.js"]
+    ports: ["8080:8080"]
+
+volumes:
+  pg-data:
+  redis-data:

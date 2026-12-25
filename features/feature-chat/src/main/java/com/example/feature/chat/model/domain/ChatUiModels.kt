@@ -2,6 +2,7 @@ package com.example.feature.chat.model.domain
 
 import androidx.compose.runtime.Immutable
 import com.example.domain.Error
+import com.example.auth.model.AuthError
 import com.example.feature.chat.R
 import com.example.presentation.model.UiText
 import kotlinx.collections.immutable.ImmutableList
@@ -94,4 +95,11 @@ fun ChatError.toUiText(): UiText = when (this) {
 }
 
 /** For a use case's `Failed.error`: chat errors get their own message, anything unexpected a generic one. */
-fun Error.toChatUiText(): UiText = (this as? ChatError)?.toUiText() ?: UiText.StringResource(R.string.chat_error_generic)
+fun Error.toChatUiText(): UiText = when (this) {
+    is ChatError -> toUiText()
+    // Account calls (rename, sign out) made from chat.
+    AuthError.Network -> UiText.StringResource(R.string.chat_error_offline)
+    is AuthError.RateLimited -> UiText.StringResource(R.string.chat_error_rate_limited)
+    is AuthError.Validation -> UiText.StringResource(R.string.chat_error_invalid_name)
+    else -> UiText.StringResource(R.string.chat_error_generic)
+}
