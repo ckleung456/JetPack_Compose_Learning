@@ -46,16 +46,24 @@ interface ChatDao {
     suspend fun getRooms(): List<ChatRoomEntity>
 
     /**
-     * Newest first, for a bottom-anchored (reversed) list. Messages still on their way (no seq yet) are newest; the
+     * The newest [limit] messages, newest first, for a bottom-anchored (reversed) list. Messages still on their way (no seq yet) are newest; the
      * rest follow the server's order (seq), and messages from before sequence numbers (null seq) by time, oldest last.
+     * While the room has a gap ([ChatRoomEntity.gapBeforeSeq]), messages below it are left out, so the list ends at
+     * the gap and scrolling there loads it; they come back once the gap is closed.
      */
     @Query(
         """
         SELECT * FROM chat_messages WHERE roomId = :roomId
+            AND (
+                (SELECT gapBeforeSeq FROM chat_rooms WHERE roomId = :roomId) IS NULL
+                OR (seq IS NULL AND status != 'SENT')
+                OR seq >= (SELECT gapBeforeSeq FROM chat_rooms WHERE roomId = :roomId)
+            )
         ORDER BY (seq IS NULL AND status != 'SENT') DESC, seq DESC, sentAt DESC
+        LIMIT :limit
         """
     )
-    fun observeMessages(roomId: String): Flow<List<ChatMessageEntity>>
+    fun observeMessages(roomId: String, limit: Int): Flow<List<ChatMessageEntity>>
 
     @Query("SELECT * FROM chat_messages WHERE id = :id")
     suspend fun getMessage(id: String): ChatMessageEntity?
@@ -109,9 +117,42 @@ interface ChatDao {
     @Query("SELECT MAX(sentAt) FROM chat_messages WHERE roomId = :roomId AND status = 'SENT'")
     suspend fun latestServerTime(roomId: String): Long?
 
-    /** The highest sequence number stored for the room: where a protocol v2 sync resumes. */
+    /** The highest sequence number stored for the room: where a sync resumes before the room has a [ChatRoomEntity.syncedSeq]. */
     @Query("SELECT MAX(seq) FROM chat_messages WHERE roomId = :roomId")
     suspend fun latestSeq(roomId: String): Long?
+
+    /** Whether a message with this seq is stored. */
+    @Query("SELECT EXISTS(SELECT 1 FROM chat_messages WHERE roomId = :roomId AND seq = :seq)")
+    suspend fun hasSeq(roomId: String, seq: Long): Boolean
+
+    /** Moves the room's sync watermark up to [seq] (never down). */
+    @Query("UPDATE chat_rooms SET syncedSeq = MAX(COALESCE(syncedSeq, 0), :seq) WHERE roomId = :roomId")
+    suspend fun advanceSyncedSeq(roomId: String, seq: Long)
+
+    /**
+     * Records that a sync left out messages after [afterSeq] and before [beforeSeq]. An open gap is widened to cover
+     * both: loading it again only re-fetches messages already stored, which are ignored.
+     */
+    @Query(
+        """
+        UPDATE chat_rooms SET
+            gapAfterSeq = CASE WHEN gapBeforeSeq IS NULL THEN :afterSeq ELSE MIN(gapAfterSeq, :afterSeq) END,
+            gapBeforeSeq = CASE WHEN gapBeforeSeq IS NULL THEN :beforeSeq ELSE MAX(gapBeforeSeq, :beforeSeq) END
+        WHERE roomId = :roomId
+        """
+    )
+    suspend fun openGap(roomId: String, afterSeq: Long, beforeSeq: Long)
+
+    /** History loaded down to [beforeSeq]: the gap now ends there, or is closed (null). */
+    @Query(
+        """
+        UPDATE chat_rooms SET
+            gapAfterSeq = CASE WHEN :beforeSeq IS NULL THEN NULL ELSE gapAfterSeq END,
+            gapBeforeSeq = :beforeSeq
+        WHERE roomId = :roomId
+        """
+    )
+    suspend fun setGapBefore(roomId: String, beforeSeq: Long?)
 
     @Query("DELETE FROM chat_messages WHERE roomId = :roomId")
     suspend fun deleteMessages(roomId: String)

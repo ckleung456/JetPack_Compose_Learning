@@ -8,6 +8,10 @@ import kotlinx.serialization.Serializable
  * the frame. Version 2: the socket is opened with the account's access token (Authorization header), so the server
  * takes the user id and name from the account; messages carry a per-room sequence number [ServerFrame.Msg.seq] that
  * orders them and is the sync cursor. Unknown frame types and fields are ignored, so either side can add to the protocol.
+ *
+ * Version 3: the hello says which install this is ([ClientFrame.Hello.deviceId]); each room of a sync ends with
+ * [ServerFrame.SyncDone]; [ClientFrame.History] loads what a truncated sync left out; and in large rooms the server
+ * sends [ServerFrame.RoomHint] instead of messages, except for the room the app has on screen ([ClientFrame.Focus]).
  */
 
 /** Frames the app sends. */
@@ -16,12 +20,18 @@ sealed interface ClientFrame {
 
     /**
      * First frame on every connection. [rooms] replaces the server's list of rooms this user is in. [userId] and [name]
-     * are only read by a server in anonymous mode; an authenticated socket gets both from the account.
+     * are only read by a server in anonymous mode; an authenticated socket gets both from the account. [deviceId] lets
+     * the server push to this user's other installs while this one is connected.
      */
     @Serializable
     @SerialName("hello")
-    data class Hello(val userId: String, val name: String, val rooms: List<RoomDto>, val v: Int = PROTOCOL_VERSION) :
-        ClientFrame
+    data class Hello(
+        val userId: String,
+        val name: String,
+        val rooms: List<RoomDto>,
+        val v: Int = PROTOCOL_VERSION,
+        val deviceId: String? = null,
+    ) : ClientFrame
 
     @Serializable
     @SerialName("join")
@@ -61,6 +71,16 @@ sealed interface ClientFrame {
     @Serializable
     @SerialName("register_push")
     data class RegisterPush(val provider: String, val token: String) : ClientFrame
+
+    /** Up to [limit] messages before [beforeSeq], answered by [ServerFrame.HistoryResult]. */
+    @Serializable
+    @SerialName("history")
+    data class History(val reqId: String, val roomId: String, val beforeSeq: Long, val limit: Int? = null) : ClientFrame
+
+    /** The room on screen ([roomId]), or none (null): that room gets full messages even when it is large. */
+    @Serializable
+    @SerialName("focus")
+    data class Focus(val roomId: String?) : ClientFrame
 }
 
 /** Frames the server sends. */
@@ -110,6 +130,34 @@ sealed interface ServerFrame {
             const val CODE_RATE_LIMITED = "rate_limited"
         }
     }
+
+    /**
+     * Ends one room of a sync: this connection has the room's messages up to [upToSeq]. When [truncated], more were
+     * missed than a sync returns, and the ones before [oldestSeq] were left out (load them with [ClientFrame.History]).
+     */
+    @Serializable
+    @SerialName("sync_done")
+    data class SyncDone(
+        val roomId: String,
+        val upToSeq: Long,
+        val truncated: Boolean = false,
+        val oldestSeq: Long? = null,
+    ) : ServerFrame
+
+    /** Messages before a seq, oldest first; [hasMore] when there are older ones still. */
+    @Serializable
+    @SerialName("history_result")
+    data class HistoryResult(
+        val reqId: String,
+        val roomId: String,
+        val messages: List<Msg>,
+        val hasMore: Boolean,
+    ) : ServerFrame
+
+    /** A large room the app isn't showing has messages up to [seq]; fetch them with a sync. */
+    @Serializable
+    @SerialName("room_hint")
+    data class RoomHint(val roomId: String, val seq: Long) : ServerFrame
 }
 
 @Serializable
@@ -122,4 +170,4 @@ data class RoomDto(val roomId: String, val roomName: String)
 @Serializable
 data class SyncCursor(val roomId: String, val since: Long? = null, val sinceSeq: Long? = null)
 
-const val PROTOCOL_VERSION = 2
+const val PROTOCOL_VERSION = 3

@@ -14,6 +14,8 @@ data class ChatPushPayload(
     val sentAt: Long,
     /** Absent from servers before protocol v2. */
     val seq: Long? = null,
+    /** The user has the app open on another device: store the message, but don't notify. */
+    val silent: Boolean = false,
 ) {
     fun toFrame() = ServerFrame.Msg(id, roomId, roomName, senderId, senderName, text, sentAt, seq)
 
@@ -34,6 +36,7 @@ data class ChatPushPayload(
                 text = data["text"] ?: return null,
                 sentAt = data["sentAt"]?.toLongOrNull() ?: return null,
                 seq = data["seq"]?.toLongOrNull(),
+                silent = data["silent"] == "1",
             )
         }
     }

@@ -7,8 +7,15 @@
  *   then come from the account, and `hello.userId` / `hello.name` / `send.senderName` are ignored;
  * - a per-room sequence number `seq` on `msg` and `ack`, and `sync` cursors by `sinceSeq` (v1's `since` still works);
  * - `error` frames for a rate-limited `send`, carrying the message `id` and `retryAfterMs`.
+ *
+ * Version 3 adds, again compatibly (the server only sends the new frames to connections whose hello says v >= 3):
+ * - `hello.deviceId`, so the server knows which of the user's installs are connected;
+ * - `sync_done` after each room of a sync: how far the room is synced, and whether older messages were left out;
+ * - `history` / `history_result`, to load messages before a seq (the part a truncated sync left out);
+ * - `focus`, the room the app has on screen, and `room_hint`, sent instead of `msg` in large rooms the app isn't
+ *   showing: "room X has messages up to seq S", which the app fetches with a sync.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Push channels a device can register: FCM (Google), HMS (Huawei), JPush (Xiaomi/OPPO/vivo/Honor/Meizu in China). */
 export const PUSH_PROVIDERS = ["fcm", "hms", "jpush"] as const;
@@ -22,14 +29,16 @@ export interface RoomDto {
 export type SyncCursorDto = { roomId: string; sinceSeq: number } | { roomId: string; since: number };
 
 export type ClientFrame =
-  | { type: "hello"; userId?: string; name?: string; rooms: RoomDto[]; v?: number }
+  | { type: "hello"; userId?: string; name?: string; rooms: RoomDto[]; v?: number; deviceId?: string }
   | { type: "join"; roomId: string; roomName: string }
   | { type: "leave"; roomId: string }
   | { type: "send"; id: string; roomId: string; roomName: string; senderName: string; text: string; sentAt: number }
   | { type: "search"; reqId: string; q: string }
   | { type: "create"; reqId: string; roomId: string; roomName: string }
   | { type: "sync"; rooms: SyncCursorDto[] }
-  | { type: "register_push"; provider: string; token: string };
+  | { type: "register_push"; provider: string; token: string }
+  | { type: "history"; reqId: string; roomId: string; beforeSeq: number; limit?: number }
+  | { type: "focus"; roomId: string | null };
 
 export interface MsgFrame {
   type: "msg";
@@ -50,7 +59,23 @@ export type ServerFrame =
   | { type: "ack"; id: string; sentAt: number; seq: number }
   | { type: "search_result"; reqId: string; rooms: RoomDto[] }
   | { type: "create_result"; reqId: string; created: boolean; room: RoomDto }
-  | { type: "error"; reqId?: string; id?: string; code: string; message?: string; retryAfterMs?: number };
+  | { type: "error"; reqId?: string; id?: string; code: string; message?: string; retryAfterMs?: number }
+  | SyncDoneFrame
+  | { type: "history_result"; reqId: string; roomId: string; messages: MsgFrame[]; hasMore: boolean }
+  | { type: "room_hint"; roomId: string; seq: number };
+
+/**
+ * Ends one room of a sync. [upToSeq]: the room is complete up to here for this connection (also when no messages
+ * came, so seq gaps don't hold the cursor back). [truncated]: more messages were missed than a sync returns; the ones
+ * before [oldestSeq] were left out and can be loaded with `history`.
+ */
+export interface SyncDoneFrame {
+  type: "sync_done";
+  roomId: string;
+  upToSeq: number;
+  truncated: boolean;
+  oldestSeq?: number;
+}
 
 export const LIMITS = {
   idLength: 64,
@@ -60,6 +85,7 @@ export const LIMITS = {
   roomsPerHello: 500,
   searchResults: 20,
   syncMessagesPerRoom: 200,
+  historyMessages: 100,
 } as const;
 
 /** Same rule as the app's RoomNames: trimmed, whitespace collapsed, lowercased. */
@@ -97,6 +123,7 @@ export function parseClientFrame(text: string): ClientFrame | null {
     case "hello":
       // userId/name are optional: an authenticated connection takes both from the account.
       return (f.userId === undefined || isString(f.userId, LIMITS.idLength)) &&
+        (f.deviceId === undefined || f.deviceId === null || isString(f.deviceId, LIMITS.idLength)) &&
         (f.name === undefined || (typeof f.name === "string" && f.name.length <= LIMITS.senderNameLength)) &&
         Array.isArray(f.rooms) &&
         f.rooms.length <= LIMITS.roomsPerHello &&
@@ -134,6 +161,17 @@ export function parseClientFrame(text: string): ClientFrame | null {
         : null;
     case "register_push":
       return PUSH_PROVIDERS.includes(f.provider) && isString(f.token, 4096) ? f : null;
+    case "history":
+      return isString(f.reqId, LIMITS.idLength) &&
+        isString(f.roomId, LIMITS.roomNameLength) &&
+        Number.isSafeInteger(f.beforeSeq) &&
+        (f.limit === undefined || f.limit === null || (Number.isSafeInteger(f.limit) && f.limit > 0))
+        ? f
+        : null;
+    case "focus":
+      return f.roomId === null || f.roomId === undefined || isString(f.roomId, LIMITS.roomNameLength)
+        ? { type: "focus", roomId: f.roomId ?? null }
+        : null;
     default:
       return null;
   }

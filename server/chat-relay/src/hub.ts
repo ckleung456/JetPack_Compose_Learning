@@ -1,8 +1,10 @@
+import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
+import { MemoryMembers, type MemberCache } from "./members/index.js";
 import { LIMITS, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
-import type { PushSender } from "./push.js";
+import { SILENT_PUSH_PROVIDERS, type PushSender } from "./push.js";
 import { LIMITS_RATE, type RateLimiter } from "./ratelimit/index.js";
 import type { SeqService } from "./seq/index.js";
-import type { ChatStore, DeviceStore } from "./store/types.js";
+import type { ChatStore, DeviceStore, RoomCursor } from "./store/types.js";
 
 /** One app connection, independent of the WebSocket library so the hub can be tested directly. */
 export interface Connection {
@@ -11,6 +13,12 @@ export interface Connection {
   userId?: string;
   /** Set when the socket was opened with a valid access token (see attach). */
   auth?: { sid: string; displayName: string };
+  /** The install this socket belongs to (hello.deviceId); unknown for apps before protocol v3. */
+  deviceId?: string;
+  /** Protocol version from the hello (1 when it doesn't say). */
+  v?: number;
+  /** The room the app has on screen (focus frame), which gets full messages even in a large room. */
+  focusedRoom?: string | null;
 }
 
 export interface HubOptions {
@@ -19,8 +27,16 @@ export interface HubOptions {
   push: PushSender;
   seq: SeqService;
   limiter: RateLimiter;
+  /** Room members by room; defaults to an in-process cache over [store]. */
+  members?: MemberCache;
+  /** Where push work goes; defaults to an in-process queue. */
+  pushQueue?: (run: (job: PushJob) => Promise<void>) => PushQueue;
   /** When true, connections must be attached with an account; hello's userId is never trusted. */
   authRequired?: boolean;
+  /** Rooms with more members than this get hints instead of messages, and coalesced notifications. */
+  largeRoomMembers?: number;
+  /** In a large room, offline members get at most one notification per this many ms. */
+  pushCoalesceMs?: number;
   now?: () => number;
 }
 
@@ -31,10 +47,13 @@ const FLOOD_WINDOW_MS = 10_000;
 const FLOOD_MAX_FRAMES = 100;
 /** Attempts to store a message when its seq turns out to be taken (the counter was behind the database). */
 const SEQ_ATTEMPTS = 3;
+/** First protocol version that understands sync_done, history, focus and room_hint. */
+const V3 = 3;
 
 /**
- * The chat logic. A user's devices are "online" while connected; messages for online members go over the socket,
- * and members without a connection (app in the background or closed) get a push instead.
+ * The chat logic. A user's devices are "online" while connected. Each message goes over the socket to members'
+ * connected devices (a full message, or in a large room a hint the app syncs on); members with no connection get a
+ * notification push, and the unconnected devices of connected members a silent one.
  */
 export class Hub {
   private online = new Map<string, Set<Connection>>();
@@ -45,7 +64,11 @@ export class Hub {
   private readonly push: PushSender;
   private readonly seq: SeqService;
   private readonly limiter: RateLimiter;
+  private readonly members: MemberCache;
+  private readonly pushes: PushQueue;
   private readonly authRequired: boolean;
+  private readonly largeRoomMembers: number;
+  private readonly pushCoalesceMs: number;
   private readonly now: () => number;
 
   constructor(options: HubOptions) {
@@ -54,8 +77,13 @@ export class Hub {
     this.push = options.push;
     this.seq = options.seq;
     this.limiter = options.limiter;
-    this.authRequired = options.authRequired ?? true;
     this.now = options.now ?? Date.now;
+    this.members = options.members ?? new MemoryMembers((roomId) => this.store.members(roomId), this.now);
+    const run = (job: PushJob) => this.deliverPush(job);
+    this.pushes = options.pushQueue ? options.pushQueue(run) : new MemoryPushQueue(run);
+    this.authRequired = options.authRequired ?? true;
+    this.largeRoomMembers = options.largeRoomMembers ?? 200;
+    this.pushCoalesceMs = options.pushCoalesceMs ?? 60_000;
   }
 
   /** A socket opened with a verified access token: it speaks for [userId] from the start. */
@@ -86,6 +114,11 @@ export class Hub {
     for (const conn of [...(this.online.get(userId) ?? [])]) {
       if (sid === undefined || conn.auth?.sid === sid) conn.close(CLOSE_UNAUTHORIZED, "signed out");
     }
+  }
+
+  /** Resolves once the pushes queued so far are sent (shutdown, tests). */
+  flushPushes(): Promise<void> {
+    return this.pushes.drain();
   }
 
   async receive(conn: Connection, text: string): Promise<void> {
@@ -128,15 +161,24 @@ export class Hub {
           conn.userId = frame.userId;
           this.goOnline(conn, frame.userId);
         }
-        await this.store.setMemberships(conn.userId!, frame.rooms, now);
+        conn.v = frame.v ?? 1;
+        conn.deviceId = frame.deviceId ?? undefined;
+        const change = await this.store.setMemberships(conn.userId!, frame.rooms, now);
+        await this.members.added(conn.userId!, change.added);
+        await this.members.removed(conn.userId!, change.removed);
         return;
       }
       case "join":
         await this.store.ensureRoom({ roomId: frame.roomId, roomName: cleanRoomName(frame.roomName) }, now, conn.userId);
         await this.store.addMember(conn.userId!, frame.roomId, now);
+        await this.members.added(conn.userId!, [frame.roomId]);
         return;
       case "leave":
         await this.store.removeMember(conn.userId!, frame.roomId);
+        await this.members.removed(conn.userId!, [frame.roomId]);
+        return;
+      case "focus":
+        conn.focusedRoom = frame.roomId;
         return;
       case "search": {
         const q = toRoomId(frame.q);
@@ -150,19 +192,30 @@ export class Hub {
         const created =
           (await this.store.ensureRoom(room, now, conn.userId)) ||
           (await this.store.roomCreatedBy(room.roomId)) === conn.userId;
-        if (created) await this.store.addMember(conn.userId!, room.roomId, now);
+        if (created) {
+          await this.store.addMember(conn.userId!, room.roomId, now);
+          await this.members.added(conn.userId!, [room.roomId]);
+        }
         conn.send({ type: "create_result", reqId: frame.reqId, created, room: (await this.store.getRoom(room.roomId))! });
         return;
       }
       case "sync":
-        for (const cursor of frame.rooms) {
-          if (!(await this.store.isMember(conn.userId!, cursor.roomId))) continue;
-          // Clients may send both fields, one of them null; a numeric sinceSeq wins.
-          const c = cursor as { sinceSeq?: unknown; since?: unknown };
-          const since = typeof c.sinceSeq === "number" ? { sinceSeq: c.sinceSeq } : { since: Number(c.since) };
-          for (const m of await this.store.messagesSince(cursor.roomId, since)) conn.send(m);
-        }
+        await this.sync(conn, frame.rooms);
         return;
+      case "history": {
+        const limit = Math.min(frame.limit ?? LIMITS.historyMessages, LIMITS.historyMessages);
+        const messages = (await this.store.isMember(conn.userId!, frame.roomId))
+          ? await this.store.messagesBefore(frame.roomId, frame.beforeSeq, limit + 1)
+          : [];
+        conn.send({
+          type: "history_result",
+          reqId: frame.reqId,
+          roomId: frame.roomId,
+          messages: messages.slice(-limit),
+          hasMore: messages.length > limit,
+        });
+        return;
+      }
       case "register_push":
         // Protocol v1 path; v2 apps register through PUT /v1/devices/{deviceId} instead.
         await this.devices.upsertDevice(
@@ -174,6 +227,27 @@ export class Hub {
       case "send":
         await this.onSend(conn, conn.userId!, frame);
         return;
+    }
+  }
+
+  private async sync(conn: Connection, rooms: Extract<ClientFrame, { type: "sync" }>["rooms"]) {
+    const cursors: RoomCursor[] = rooms.map((cursor) => {
+      // Clients may send both fields, one of them null; a numeric sinceSeq wins.
+      const c = cursor as { sinceSeq?: unknown; since?: unknown };
+      return typeof c.sinceSeq === "number"
+        ? { roomId: cursor.roomId, sinceSeq: c.sinceSeq }
+        : { roomId: cursor.roomId, since: Number(c.since) };
+    });
+    for (const room of await this.store.syncRooms(conn.userId!, cursors, LIMITS.syncMessagesPerRoom)) {
+      for (const m of room.messages) conn.send(m);
+      if ((conn.v ?? 1) < V3) continue;
+      conn.send({
+        type: "sync_done",
+        roomId: room.roomId,
+        upToSeq: Math.max(room.lastSeq, room.messages.at(-1)?.seq ?? 0),
+        truncated: room.truncated,
+        ...(room.truncated ? { oldestSeq: room.messages[0].seq } : {}),
+      });
     }
   }
 
@@ -205,7 +279,7 @@ export class Hub {
     const message = await this.storeWithSeq(conn, userId, room.roomId, frame);
     if (!message) return;
     this.ack(conn, message);
-    await this.fanOut(userId, message);
+    await this.fanOut(conn, userId, message);
   }
 
   /** Numbers and stores the message. Returns null if it was handled otherwise (a concurrent duplicate, an error). */
@@ -250,21 +324,65 @@ export class Hub {
     conn.send({ type: "ack", id: m.id, sentAt: m.sentAt, seq: m.seq });
   }
 
-  private async fanOut(senderId: string, message: MsgFrame) {
+  /**
+   * Socket frames go out now; push work is queued, so the sender's next frame doesn't wait for push services.
+   *
+   *   member state            small room                         large room
+   *   connected somewhere     msg to each socket; silent push    msg to sockets showing the room, room_hint to
+   *                           to its unconnected devices         the rest (v3); no push
+   *   not connected           notification push                  notification push, at most one per window
+   *
+   * The sender's other sockets get the message too (they didn't send it); the sending socket has its ack.
+   */
+  private async fanOut(origin: Connection, senderId: string, message: MsgFrame) {
+    const members = await this.members.members(message.roomId);
+    // The send just made the sender a member if they weren't one yet.
+    if (!members.includes(senderId)) await this.members.added(senderId, [message.roomId]);
+    const large = members.length > this.largeRoomMembers;
+    const hint: ServerFrame = { type: "room_hint", roomId: message.roomId, seq: message.seq };
     const offline: string[] = [];
-    for (const member of await this.store.members(message.roomId)) {
-      if (member === senderId) continue;
+    const elsewhere: PushJob["recipients"] = [];
+
+    for (const member of new Set([...members, senderId])) {
       const conns = this.online.get(member);
-      if (conns && conns.size > 0) conns.forEach((c) => c.send(message));
-      else offline.push(member);
+      if (!conns || conns.size === 0) {
+        if (member !== senderId) offline.push(member);
+        continue;
+      }
+      for (const c of conns) {
+        if (c === origin) continue;
+        c.send(large && (c.v ?? 1) >= V3 && c.focusedRoom !== message.roomId ? hint : message);
+      }
+      if (member === senderId || large) continue;
+      // Only when every socket says which install it is: otherwise we'd push to the device that has the message.
+      const connected = [...conns].map((c) => c.deviceId);
+      if (connected.every((d): d is string => d !== undefined)) elsewhere.push({ userId: member, skipDeviceIds: connected });
     }
-    if (offline.length === 0) return;
-    // Every install of every offline member (a user may have a phone and a tablet).
-    const devices = await this.devices.forUsers(offline);
-    const invalid = new Set(await this.push.send(devices, message));
-    for (const device of devices) {
-      if (invalid.has(device.token)) await this.devices.removeToken(device.userId, device.token);
+
+    if (offline.length > 0 && (!large || (await this.coalesceAllows(message.roomId)))) {
+      this.pushes.enqueue({ message, mode: "notify", recipients: offline.map((userId) => ({ userId })) });
     }
+    if (elsewhere.length > 0) this.pushes.enqueue({ message, mode: "silent", recipients: elsewhere });
+  }
+
+  /** One notification fan-out per large room per window; the rest of the burst arrives with the next sync. */
+  private async coalesceAllows(roomId: string): Promise<boolean> {
+    return (await this.limiter.hit(`push:room:${roomId}`, 1, this.pushCoalesceMs)).allowed;
+  }
+
+  /** Runs one queued push job: every matching install of every recipient, then forgets tokens reported invalid. */
+  private async deliverPush(job: PushJob): Promise<void> {
+    const skip = new Map(job.recipients.map((r): [string, Set<string>] => [r.userId, new Set(r.skipDeviceIds)]));
+    const silent = job.mode === "silent";
+    // Every install of every recipient (a user may have a phone and a tablet).
+    const devices = (await this.devices.forUsers([...skip.keys()])).filter(
+      (d) => !skip.get(d.userId)?.has(d.deviceId) && (!silent || SILENT_PUSH_PROVIDERS.has(d.provider))
+    );
+    if (devices.length === 0) return;
+    const invalid = new Set(await this.push.send(devices, job.message, { silent }));
+    await Promise.all(
+      devices.filter((d) => invalid.has(d.token)).map((d) => this.devices.removeToken(d.userId, d.token))
+    );
   }
 
   /** Guards against a misbehaving client: too many frames of any kind closes the socket. */

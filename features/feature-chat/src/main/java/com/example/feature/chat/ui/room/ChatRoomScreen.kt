@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,9 +30,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -111,6 +114,18 @@ private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> U
         val mine = messages.messages.firstOrNull()?.isMine == true
         if (mine || listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
+    // The oldest message is the last message item; the loading row, if any, comes after it. Asks again when a loaded
+    // page grows the list while still at the top.
+    val messageCount by rememberUpdatedState(messages.messages.size)
+    val atOldest by remember {
+        derivedStateOf {
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            last >= messageCount - 1
+        }
+    }
+    LaunchedEffect(atOldest, messages.messages.size) {
+        if (atOldest && messages.messages.isNotEmpty()) onAction(ChatRoomAction.OnReachedOldest)
+    }
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -120,6 +135,15 @@ private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> U
     ) {
         items(items = messages.messages, key = { it.id }) { message ->
             MessageItem(message = message, onResend = { onAction(ChatRoomAction.OnResend(message.id)) })
+        }
+        if (messages.loadingOlder) {
+            item(key = ChatTestTags.LOADING_OLDER) {
+                CircularProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().wrapContentWidth().padding(8.dp).size(24.dp)
+                        .testTag(ChatTestTags.LOADING_OLDER),
+                    strokeWidth = 2.dp,
+                )
+            }
         }
     }
 }

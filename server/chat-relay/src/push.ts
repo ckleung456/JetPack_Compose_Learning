@@ -1,17 +1,28 @@
 import type { Device } from "./store/types.js";
 import type { MsgFrame } from "./protocol.js";
 
+export interface PushOptions {
+  /**
+   * The user is using the app on another device: the app stores the message (so this device is up to date when
+   * opened) without showing a notification. Only data-message channels can do this; JPush can't (see JPushSender).
+   */
+  silent?: boolean;
+}
+
 /** Sends data-only pushes. Returns the tokens the push service says are no longer valid, to forget them. */
 export interface PushSender {
-  send(devices: Device[], message: MsgFrame): Promise<string[]>;
+  send(devices: Device[], message: MsgFrame, options?: PushOptions): Promise<string[]>;
 }
+
+/** Providers that can deliver a silent (data-only, no notification) push. */
+export const SILENT_PUSH_PROVIDERS: ReadonlySet<Device["provider"]> = new Set(["fcm", "hms"]);
 
 /**
  * The data payload; the app's ChatPushPayload reads the same keys. All values are strings for FCM and HMS.
  * Push payloads are limited to about 4KB, so the text is cut to [maxText] characters; the full text arrives with the
- * next sync anyway.
+ * next sync anyway. `silent: "1"` tells the app not to notify.
  */
-export function pushData(m: MsgFrame, maxText = 1000): Record<string, string> {
+export function pushData(m: MsgFrame, maxText = 1000, silent = false): Record<string, string> {
   return {
     type: "chat_msg",
     id: m.id,
@@ -22,12 +33,41 @@ export function pushData(m: MsgFrame, maxText = 1000): Record<string, string> {
     text: truncate(m.text, maxText),
     sentAt: String(m.sentAt),
     seq: String(m.seq),
+    ...(silent ? { silent: "1" } : {}),
   };
 }
 
 function truncate(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) + "…" : text;
 }
+
+/** Splits [items] into lists of at most [size]. */
+export function chunk<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+}
+
+/** Runs [task] over [items] with at most [concurrency] in flight; results keep the order of [items]. */
+export async function mapLimit<T, R>(items: T[], concurrency: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await task(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return results;
+}
+
+/** sendEachForMulticast takes at most 500 tokens. */
+const FCM_MAX_TOKENS = 500;
+/** Push Kit's messages:send takes at most 1000 tokens. */
+const HMS_MAX_TOKENS = 1000;
+/** JPush is one request per device; this many at a time. */
+const JPUSH_CONCURRENCY = 20;
 
 /** Firebase Cloud Messaging through firebase-admin. Credentials come from GOOGLE_APPLICATION_CREDENTIALS. */
 export class FcmSender implements PushSender {
@@ -41,21 +81,30 @@ export class FcmSender implements PushSender {
     })();
   }
 
-  async send(devices: Device[], message: MsgFrame): Promise<string[]> {
+  async send(devices: Device[], message: MsgFrame, options: PushOptions = {}): Promise<string[]> {
     if (devices.length === 0) return [];
     const messaging = await this.messaging;
-    const tokens = devices.map((d) => d.token);
-    const result = await messaging.sendEachForMulticast({
-      tokens,
-      data: pushData(message),
-      android: { priority: "high", collapseKey: message.roomId },
-    });
-    return result.responses.flatMap((r, i) =>
-      !r.success &&
-      ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(r.error?.code ?? "")
-        ? [tokens[i]]
-        : []
+    const batches = chunk(
+      devices.map((d) => d.token),
+      FCM_MAX_TOKENS
     );
+    const invalid = await Promise.all(
+      batches.map(async (tokens) => {
+        const result = await messaging.sendEachForMulticast({
+          tokens,
+          data: pushData(message, undefined, options.silent),
+          // A silent push shows nothing, so it doesn't need (or deserve) high priority.
+          android: { priority: options.silent ? "normal" : "high", collapseKey: message.roomId },
+        });
+        return result.responses.flatMap((r, i) =>
+          !r.success &&
+          ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(r.error?.code ?? "")
+            ? [tokens[i]]
+            : []
+        );
+      })
+    );
+    return invalid.flat();
   }
 }
 
@@ -82,8 +131,16 @@ export class HmsSender implements PushSender {
     return body.access_token;
   }
 
-  async send(devices: Device[], message: MsgFrame): Promise<string[]> {
+  async send(devices: Device[], message: MsgFrame, options: PushOptions = {}): Promise<string[]> {
     if (devices.length === 0) return [];
+    const batches = chunk(
+      devices.map((d) => d.token),
+      HMS_MAX_TOKENS
+    );
+    return (await Promise.all(batches.map((tokens) => this.sendBatch(tokens, message, options)))).flat();
+  }
+
+  private async sendBatch(tokens: string[], message: MsgFrame, options: PushOptions): Promise<string[]> {
     const res = await fetch(`https://push-api.cloud.huawei.com/v1/${this.appId}/messages:send`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${await this.token()}` },
@@ -91,9 +148,9 @@ export class HmsSender implements PushSender {
         validate_only: false,
         message: {
           // HMS data messages carry a JSON string; RemoteMessage.getDataOfMap() turns it back into a map.
-          data: JSON.stringify(pushData(message)),
-          android: { urgency: "HIGH", collapse_key: -1 },
-          token: devices.map((d) => d.token),
+          data: JSON.stringify(pushData(message, undefined, options.silent)),
+          android: { urgency: options.silent ? "NORMAL" : "HIGH", collapse_key: -1 },
+          token: tokens,
         },
       }),
     });
@@ -146,9 +203,13 @@ export class JPushSender implements PushSender {
     this.fetch = options.fetch ?? fetch;
   }
 
-  /** One request per device, so a "no such target" error can be traced back to the token that caused it. */
-  async send(devices: Device[], message: MsgFrame): Promise<string[]> {
-    const results = await Promise.all(devices.map((d) => this.sendOne(d.token, message)));
+  /**
+   * One request per device, so a "no such target" error can be traced back to the token that caused it. JPush always
+   * shows a notification, so silent pushes are not sent at all.
+   */
+  async send(devices: Device[], message: MsgFrame, options: PushOptions = {}): Promise<string[]> {
+    if (options.silent) return [];
+    const results = await mapLimit(devices, JPUSH_CONCURRENCY, (d) => this.sendOne(d.token, message));
     return devices.filter((_, i) => results[i] === "invalid").map((d) => d.token);
   }
 
@@ -206,15 +267,19 @@ export function openRoomIntent(androidPackage: string, roomId: string): string {
 export class RoutingPushSender implements PushSender {
   constructor(private readonly senders: Partial<Record<Device["provider"], PushSender>>) {}
 
-  async send(devices: Device[], message: MsgFrame): Promise<string[]> {
+  async send(devices: Device[], message: MsgFrame, options: PushOptions = {}): Promise<string[]> {
     const byProvider = new Map<Device["provider"], Device[]>();
-    for (const d of devices) byProvider.set(d.provider, [...(byProvider.get(d.provider) ?? []), d]);
+    for (const d of devices) {
+      const list = byProvider.get(d.provider);
+      if (list) list.push(d);
+      else byProvider.set(d.provider, [d]);
+    }
     const results = await Promise.all(
       [...byProvider].map(async ([provider, list]) => {
         const sender = this.senders[provider];
         if (!sender) return [];
         try {
-          return await sender.send(list, message);
+          return await sender.send(list, message, options);
         } catch (e) {
           console.warn(`${provider} push failed`, e);
           return [];

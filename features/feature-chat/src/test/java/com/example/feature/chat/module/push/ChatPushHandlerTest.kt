@@ -54,6 +54,16 @@ class ChatPushHandlerTest {
     }
 
     @Test
+    fun `stores a silent push without notifying`() = runTest {
+        repository.pushResult = { message("m1", "hiking club") }
+
+        handler.handle(payload + ("silent" to "1"))
+
+        assertEquals(listOf(true), repository.pushed.map { it.silent })
+        assertTrue(notifier.shown.isEmpty())
+    }
+
+    @Test
     fun `does not notify for duplicates or own messages`() = runTest {
         repository.pushResult = { null }
         handler.handle(payload)

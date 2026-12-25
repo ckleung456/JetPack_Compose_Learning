@@ -27,6 +27,7 @@ import com.example.feature.chat.module.domain.ChatRepository
 import com.example.feature.chat.module.local.ChatDao
 import com.example.feature.chat.module.network.ChatSocket
 import com.example.feature.chat.module.push.ChatNotifier
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -151,7 +152,7 @@ class FakeChatRepository : ChatRepository {
     override fun observeRooms() = rooms
     override fun observeRoom(roomId: String) = rooms.map { list -> list.firstOrNull { it.roomId == roomId } }
     override fun observeTotalUnread() = rooms.map { list -> list.sumOf { it.unreadCount } }
-    override fun observeMessages(roomId: String) = messages.map { it[roomId].orEmpty() }
+    override fun observeMessages(roomId: String, limit: Int) = messages.map { it[roomId].orEmpty().take(limit) }
     override suspend fun createRoom(name: String) = createResult(name)
     override suspend fun joinRoom(room: RoomSummary) {
         joined += room
@@ -183,6 +184,19 @@ class FakeChatRepository : ChatRepository {
     override suspend fun onPushMessage(payload: ChatPushPayload): ChatMessage? {
         pushed += payload
         return pushResult(payload)
+    }
+    val focus = mutableListOf<Pair<String, Boolean>>()
+    override fun focusRoom(roomId: String, visible: Boolean) {
+        focus += roomId to visible
+    }
+    var loadOlderResult: Result<Boolean, ChatError> = Result.Success(false)
+    val loadedOlder = mutableListOf<String>()
+    /** When set, [loadOlder] waits for it, as for a page still on its way. */
+    var loadOlderGate: CompletableDeferred<Unit>? = null
+    override suspend fun loadOlder(roomId: String): Result<Boolean, ChatError> {
+        loadedOlder += roomId
+        loadOlderGate?.await()
+        return loadOlderResult
     }
 }
 

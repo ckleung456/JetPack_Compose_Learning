@@ -11,6 +11,7 @@ import { buildApp } from "./http/app.js";
 import { attachWebSocket } from "./http/ws.js";
 import { Hub } from "./hub.js";
 import { connectRedis } from "./infra/redis.js";
+import { MemoryMembers, RedisMembers } from "./members/index.js";
 import { FcmSender, HmsSender, JPushSender, RoutingPushSender, type PushSender } from "./push.js";
 import { MemoryRateLimiter, RedisRateLimiter } from "./ratelimit/index.js";
 import { MemorySeq, RedisSeq } from "./seq/index.js";
@@ -40,6 +41,7 @@ export interface RelayOverrides {
  *   limits    Redis                           else in-memory
  *   idem keys Redis                           else in-memory (register's Idempotency-Key)
  *   seq       Redis INCR, DB-persisted        else in-memory counter, DB-persisted
+ *   members   Redis set per room (cache)      else in-memory cache (the database is the truth either way)
  *   tokens    signed JWT (JWT_SECRET + jose)  else unsigned mock tokens (refused in production)
  */
 export async function createRelay(config: Config, overrides: RelayOverrides = {}): Promise<Relay> {
@@ -67,13 +69,19 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
   });
   const push = overrides.push ?? pushFromEnv();
 
+  const loadMembers = (roomId: string) => stores.chat.members(roomId);
+  const members = redis ? new RedisMembers(redis, loadMembers) : new MemoryMembers(loadMembers, overrides.now);
+
   const hub = new Hub({
     store: stores.chat,
     devices: stores.devices,
     push,
     seq,
     limiter,
+    members,
     authRequired: config.authRequired,
+    largeRoomMembers: config.largeRoomMembers,
+    pushCoalesceMs: config.pushCoalesceMs,
     now: overrides.now,
   });
 
@@ -118,6 +126,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
       wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));
       wss.close();
       await app.close();
+      // Pushes already queued still go out; the stores they read from close next.
+      await hub.flushPushes();
       await redis?.quit().catch(() => {});
       await stores.close();
     },

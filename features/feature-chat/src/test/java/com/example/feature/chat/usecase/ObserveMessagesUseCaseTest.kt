@@ -30,7 +30,7 @@ class ObserveMessagesUseCaseTest {
             )
         )
 
-        useCase("hiking").test {
+        useCase(ObserveMessagesUseCase.Input("hiking", limit = 50)).test {
             skipItems(1)
             val bubbles = (awaitItem() as Success).result
 
@@ -44,7 +44,7 @@ class ObserveMessagesUseCaseTest {
 
     @Test
     fun `an empty room has no bubbles`() = runTest {
-        useCase("hiking").test {
+        useCase(ObserveMessagesUseCase.Input("hiking", limit = 50)).test {
             skipItems(1)
             assertEquals(emptyList<Any>(), (awaitItem() as Success).result)
         }

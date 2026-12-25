@@ -71,6 +71,33 @@ class MyAppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate4To5_startsTheSyncWatermarkAtTheHighestStoredSeq() {
+        helper.createDatabase(DB, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO chat_rooms (roomId, roomName, joinedAt, lastReadAt) VALUES " +
+                    "('hiking', 'Hiking', 1, 0), ('books', 'Books', 1, 0)"
+            )
+            db.execSQL(
+                "INSERT INTO chat_messages (id, roomId, senderId, senderName, text, sentAt, isMine, status, seq) VALUES " +
+                    "('m1', 'hiking', 'u1', 'Sam', 'hi', 1, 0, 'SENT', 3), ('m2', 'hiking', 'u1', 'Sam', 'hi', 2, 0, 'SENT', 8)"
+            )
+        }
+
+        // Validates the migrated schema against the exported 5.json.
+        val db = helper.runMigrationsAndValidate(DB, 5, true, MyAppDatabase.MIGRATION_4_5)
+
+        db.query("SELECT roomId, syncedSeq, gapBeforeSeq FROM chat_rooms ORDER BY roomId").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("books", cursor.getString(0))
+            assertEquals(true, cursor.isNull(1))
+            cursor.moveToNext()
+            assertEquals("hiking", cursor.getString(0))
+            assertEquals(8L, cursor.getLong(1))
+            assertEquals(true, cursor.isNull(2))
+        }
+    }
+
     private companion object {
         const val DB = "migration-test"
     }

@@ -28,10 +28,15 @@ class ChatRoomScreenUiTest {
 
     private val actions = mutableListOf<ChatRoomAction>()
 
-    private fun show(vararg messages: ChatMessageUi) = compose.setContent {
+    private fun show(vararg messages: ChatMessageUi, loadingOlder: Boolean = false) = compose.setContent {
         MaterialTheme {
             ChatRoomScreen(
-                state = ChatRoomState(roomName = "Hiking", isOnline = true, messages = persistentListOf(*messages)),
+                state = ChatRoomState(
+                    roomName = "Hiking",
+                    isOnline = true,
+                    messages = persistentListOf(*messages),
+                    loadingOlder = loadingOlder,
+                ),
                 onAction = { actions += it },
             )
         }
@@ -57,6 +62,26 @@ class ChatRoomScreenUiTest {
 
         compose.onNodeWithTag(ChatTestTags.resend("ok")).assertDoesNotExist()
         compose.onNodeWithTag(ChatTestTags.resend("failed")).assertIsDisplayed().performClick()
-        assertEquals(listOf<ChatRoomAction>(ChatRoomAction.OnResend("failed")), actions)
+        assertEquals(listOf(ChatRoomAction.OnResend("failed")), actions.filterIsInstance<ChatRoomAction.OnResend>())
+    }
+
+    @Test
+    fun `asks for older messages when the oldest one is on screen`() {
+        show(ui("m2", mine = false), ui("m1", mine = false))
+        compose.waitForIdle()
+        assertTrue(ChatRoomAction.OnReachedOldest in actions)
+    }
+
+    @Test
+    fun `shows a loading row above the oldest message only while older ones load`() {
+        show(ui("m2", mine = false), ui("m1", mine = false), loadingOlder = true)
+        val loading = compose.onNodeWithTag(ChatTestTags.LOADING_OLDER).assertIsDisplayed().getBoundsInRoot()
+        assertTrue(loading.bottom <= compose.onNodeWithTag(ChatTestTags.message("m1")).getBoundsInRoot().top)
+    }
+
+    @Test
+    fun `no loading row otherwise`() {
+        show(ui("m1", mine = false))
+        compose.onNodeWithTag(ChatTestTags.LOADING_OLDER).assertDoesNotExist()
     }
 }

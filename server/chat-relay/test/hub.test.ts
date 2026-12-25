@@ -74,6 +74,7 @@ describe("Hub (authenticated)", () => {
     const bob = await connect("bob");
 
     await send(alice, "m1");
+    await hub.flushPushes();
 
     expect(alice.of("ack")).toEqual([{ type: "ack", id: "m1", sentAt: 1_000, seq: 1 }]);
     expect(alice.of("msg")).toEqual([]);
@@ -119,6 +120,7 @@ describe("Hub (authenticated)", () => {
 
     push.invalid = ["bob-tablet"];
     await send(alice, "m1");
+    await hub.flushPushes();
 
     expect(push.sent[0].devices.map((d) => d.deviceId).sort()).toEqual(["phone", "tablet"]);
     expect(push.sent[0].message.seq).toBe(1);

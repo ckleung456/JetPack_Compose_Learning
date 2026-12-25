@@ -1,11 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import { LIMITS, type MsgFrame, type RoomDto } from "../protocol.js";
+import { trimSync } from "./sync.js";
 import type {
   ChatStore,
   CreateUserResult,
   Device,
   DeviceStore,
   InsertResult,
+  MembershipChange,
+  RoomCursor,
+  RoomSync,
   Stores,
   SyncCursor,
   User,
@@ -163,15 +167,23 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     this.db.prepare("DELETE FROM members WHERE user_id = ? AND room_id = ?").run(userId, roomId);
   }
 
-  async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<void> {
+  async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<MembershipChange> {
     this.db.exec("BEGIN");
     try {
+      const before = new Set(
+        (this.db.prepare("SELECT room_id FROM members WHERE user_id = ?").all(userId) as any[]).map((r) => r.room_id as string)
+      );
+      const after = new Set(rooms.map((r) => r.roomId));
       this.db.prepare("DELETE FROM members WHERE user_id = ?").run(userId);
       for (const room of rooms) {
         this.ensureRoomSync(room, now);
         this.db.prepare("INSERT OR IGNORE INTO members (user_id, room_id) VALUES (?, ?)").run(userId, room.roomId);
       }
       this.db.exec("COMMIT");
+      return {
+        added: [...after].filter((r) => !before.has(r)),
+        removed: [...before].filter((r) => !after.has(r)),
+      };
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
@@ -236,6 +248,29 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
          WHERE m.room_id = ? AND m.${column} > ? ORDER BY m.seq DESC LIMIT ?`
       )
       .all(roomId, value, limit) as any[];
+    return rows.reverse().map(toFrame);
+  }
+
+  /** One room at a time: SQLite is local and synchronous, so round trips cost nothing. */
+  async syncRooms(userId: string, cursors: RoomCursor[], limit: number): Promise<RoomSync[]> {
+    const result: RoomSync[] = [];
+    for (const c of cursors) {
+      if (!(await this.isMember(userId, c.roomId))) continue;
+      const lastSeq = await this.lastSeq(c.roomId);
+      const nothingNew = "sinceSeq" in c && lastSeq <= c.sinceSeq;
+      const messages = nothingNew ? [] : await this.messagesSince(c.roomId, c, limit + 1);
+      result.push(trimSync({ roomId: c.roomId, lastSeq, messages, truncated: false }, limit));
+    }
+    return result;
+  }
+
+  async messagesBefore(roomId: string, beforeSeq: number, limit: number): Promise<MsgFrame[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, r.room_name FROM messages m JOIN rooms r ON r.room_id = m.room_id
+         WHERE m.room_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`
+      )
+      .all(roomId, beforeSeq, limit) as any[];
     return rows.reverse().map(toFrame);
   }
 

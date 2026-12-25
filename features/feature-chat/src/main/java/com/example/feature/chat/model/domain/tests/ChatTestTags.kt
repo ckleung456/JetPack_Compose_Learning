@@ -15,6 +15,7 @@ object ChatTestTags {
     const val DIALOG_DISMISS = "chat_dialog_dismiss"
     const val DELETE_MENU_ITEM = "chat_delete_menu_item"
     const val MESSAGES = "chat_messages"
+    const val LOADING_OLDER = "chat_loading_older"
     const val INPUT = "chat_input"
     const val SEND = "chat_send"
     const val OFFLINE_BANNER = "chat_offline_banner"

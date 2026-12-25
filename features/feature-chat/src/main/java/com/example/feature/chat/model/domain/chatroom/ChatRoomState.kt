@@ -12,6 +12,8 @@ data class ChatRoomState(
     val messages: ImmutableList<ChatMessageUi> = persistentListOf(),
     val input: String = "",
     val isOnline: Boolean = false,
+    /** A page of older messages is being fetched from the server. */
+    val loadingOlder: Boolean = false,
 ) {
     val canSend: Boolean get() = input.isNotBlank()
 }

@@ -14,16 +14,19 @@ import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
 /**
- * A room's messages ([invoke]'s input is its id), newest first, as bubbles: with their time, and the sender's name
+ * A room's newest messages ([Input.limit] of them), newest first, as bubbles: with their time, and the sender's name
  * on the first of a run of messages from someone else.
  */
 @ViewModelScoped
 class ObserveMessagesUseCase @Inject constructor(
     private val repository: ChatRepository,
     private val clock: ChatClock,
-) : FlowUseCase<String, List<ChatMessage>, ImmutableList<ChatMessageUi>>() {
+) : FlowUseCase<ObserveMessagesUseCase.Input, List<ChatMessage>, ImmutableList<ChatMessageUi>>() {
 
-    override suspend fun flowWork(input: String): Flow<List<ChatMessage>> = repository.observeMessages(input)
+    data class Input(val roomId: String, val limit: Int)
+
+    override suspend fun flowWork(input: Input): Flow<List<ChatMessage>> =
+        repository.observeMessages(input.roomId, input.limit)
 
     override suspend fun onSucceedDataHandling(intermediate: List<ChatMessage>) =
         UseCaseOutputWithStatus.Success(intermediate.toUi(clock.now()).toImmutableList())

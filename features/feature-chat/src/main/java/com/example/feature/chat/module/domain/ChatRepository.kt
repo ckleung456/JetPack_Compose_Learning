@@ -22,8 +22,8 @@ interface ChatRepository {
 
     fun observeTotalUnread(): Flow<Int>
 
-    /** Newest first. */
-    fun observeMessages(roomId: String): Flow<List<ChatMessage>>
+    /** The newest [limit] messages, newest first. */
+    fun observeMessages(roomId: String, limit: Int): Flow<List<ChatMessage>>
 
     /** Creates and joins a room, or fails with [ChatError.NameTaken] if the name is used. Needs a connection. */
     suspend fun createRoom(name: String): Result<RoomSummary, ChatError>
@@ -49,6 +49,23 @@ interface ChatRepository {
 
     /** Stores a message that arrived by push. Returns it if it is new and for a joined room, else null. */
     suspend fun onPushMessage(payload: ChatPushPayload): ChatMessage?
+
+    /**
+     * The room's screen became visible or hidden. While a room is on screen the server sends its messages in full,
+     * even in a large room where other rooms only get hints.
+     */
+    fun focusRoom(roomId: String, visible: Boolean)
+
+    /**
+     * Loads a page ([PAGE_SIZE]) of the messages a truncated sync left out, if there are any. Returns whether more
+     * are left to load. Needs a connection.
+     */
+    suspend fun loadOlder(roomId: String): Result<Boolean, ChatError>
+
+    companion object {
+        /** Messages per page: what a room screen shows first, and adds each time it is scrolled to the top. */
+        const val PAGE_SIZE = 50
+    }
 }
 
 /** What [com.example.feature.chat.module.network.ChatConnectionManager] drives on the repository. */

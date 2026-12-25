@@ -3,10 +3,12 @@ package com.example.feature.chat.module.domain
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.auth.data.DeviceIdRepository
 import com.example.domain.Result
 import com.example.feature.chat.ChatTestDatabase
 import com.example.feature.chat.FakeChatSocket
 import com.example.feature.chat.FakeAccount
+import com.example.feature.chat.FakePreferencesDataStore
 import com.example.feature.chat.ProfileGraph
 import com.example.feature.chat.module.local.ChatProfileRepository
 import com.example.auth.mode.AppMode
@@ -51,6 +53,7 @@ class ChatRepositoryImplTest {
     private val socket = FakeChatSocket().apply { state.value = ConnectionState.CONNECTED }
     private val account = FakeAccount()
     private val profiles = ProfileGraph(account = account).profiles
+    private val deviceIds = DeviceIdRepository(FakePreferencesDataStore())
     private var now = 1_000L
 
     @After
@@ -61,6 +64,7 @@ class ChatRepositoryImplTest {
             dao = dao,
             remote = ChatRemoteDataSource(socket, ChatProtocol()),
             profiles = profiles,
+            deviceIds = deviceIds,
             clock = { now },
             scope = backgroundScope,
         )
@@ -124,7 +128,7 @@ class ChatRepositoryImplTest {
         runCurrent()
 
         assertEquals(Result.Error(ChatError.NotConnected), result)
-        val stored = repo.observeMessages("hiking").first().single()
+        val stored = repo.observeMessages("hiking", Int.MAX_VALUE).first().single()
         assertEquals(MessageStatus.FAILED, stored.status)
         assertEquals("hi", stored.text)
     }
@@ -138,7 +142,7 @@ class ChatRepositoryImplTest {
         socket.receive(msgJson("m1")) // duplicate, e.g. also delivered by a sync
         socket.receive(msgJson("m2", sentAt = 3_000))
 
-        assertEquals(2, repo.observeMessages("hiking").first().size)
+        assertEquals(2, repo.observeMessages("hiking", Int.MAX_VALUE).first().size)
         assertEquals(2, repo.observeTotalUnread().first())
         assertEquals("hello m2", repo.observeRooms().first().single().lastMessagePreview)
 
@@ -229,6 +233,7 @@ class ChatRepositoryImplTest {
         val hello = frames[0] as ClientFrame.Hello
         assertEquals(listOf("hiking"), hello.rooms.map { it.roomId })
         assertEquals("Sam", hello.name)
+        assertEquals(deviceIds.deviceId(), hello.deviceId)
         // With the server, push tokens go over REST (DeviceRegistrar), not on the socket.
         assertEquals(2, frames.size)
         assertEquals(SyncCursor("hiking", since = 4_000L), (frames[1] as ClientFrame.Sync).rooms.single())
@@ -272,7 +277,7 @@ class ChatRepositoryImplTest {
         socket.receive(msgJson("a", seq = 1, sentAt = 5_000))
         repo.sendMessage("hiking", "pending")
 
-        val texts = repo.observeMessages("hiking").first().map { it.text }
+        val texts = repo.observeMessages("hiking", Int.MAX_VALUE).first().map { it.text }
         assertEquals(listOf("pending", "hello b", "hello a"), texts)
     }
 
@@ -322,6 +327,142 @@ class ChatRepositoryImplTest {
         assertEquals("m1", repo.onPushMessage(payload)?.id)
         assertNull(repo.onPushMessage(payload))
         assertEquals(1, repo.observeTotalUnread().first())
+    }
+
+    private suspend fun syncCursor(repo: ChatRepositoryImpl): SyncCursor {
+        socket.sent.clear()
+        repo.onConnected()
+        return socket.sentFrames().filterIsInstance<ClientFrame.Sync>().single().rooms.single()
+    }
+
+    @Test
+    fun `a pushed message does not move the sync cursor past messages still missing`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive(msgJson("m5", seq = 5))
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":5}""")
+        socket.state.value = ConnectionState.DISCONNECTED
+
+        // While the app has no connection, a push for seq 10 arrives; 6 to 9 never came.
+        repo.onPushMessage(ChatPushPayload("m10", "hiking", "Hiking", "alex", "Alex", "hi", 2_000, seq = 10))
+        socket.state.value = ConnectionState.CONNECTED
+
+        assertEquals(SyncCursor("hiking", sinceSeq = 5L), syncCursor(repo))
+    }
+
+    @Test
+    fun `sync_done moves the cursor even without messages, and live messages move it once synced`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        // Before the room's sync is done, a live message doesn't count: earlier ones may still be on their way.
+        socket.receive(msgJson("m3", seq = 3))
+        assertEquals(null, dao.getRoom("hiking")?.syncedSeq)
+
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":4}""") // seq 4 was skipped
+        assertEquals(4L, dao.getRoom("hiking")?.syncedSeq)
+        socket.receive(msgJson("m6", seq = 6))
+        assertEquals(SyncCursor("hiking", sinceSeq = 6L), syncCursor(repo))
+    }
+
+    @Test
+    fun `a truncated sync leaves a gap that loading older messages fills`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.History)?.let {
+                val (messages, hasMore) = when (it.beforeSeq) {
+                    151L -> (101..150) to true
+                    else -> (51..100) to true
+                }
+                val json = messages.joinToString(",") { seq -> msgJson("m$seq", seq = seq.toLong(), sentAt = seq.toLong()) }
+                """{"type":"history_result","reqId":"${it.reqId}","roomId":"hiking","messages":[$json],"hasMore":$hasMore}"""
+            }
+        }
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive(msgJson("m50", seq = 50))
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":50}""")
+        socket.state.value = ConnectionState.DISCONNECTED
+        socket.state.value = ConnectionState.CONNECTED
+        repo.onConnected()
+        // Came back after 300 messages: the newest 150 (151..300) and a gap from 51 to 150.
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":300,"truncated":true,"oldestSeq":151}""")
+        assertEquals(50L to 151L, dao.getRoom("hiking")!!.let { it.gapAfterSeq to it.gapBeforeSeq })
+        // The cached m50 is below the gap: hidden, so the list ends at the gap instead of jumping over it.
+        assertEquals(emptyList<String>(), repo.observeMessages("hiking", Int.MAX_VALUE).first().map { it.id })
+
+        assertEquals(Result.Success(true), repo.loadOlder("hiking"))
+        assertEquals(101L, dao.getRoom("hiking")?.gapBeforeSeq)
+        assertEquals(ChatRepository.PAGE_SIZE, socket.sentFrames().filterIsInstance<ClientFrame.History>().last().limit)
+        assertEquals(50, repo.observeMessages("hiking", Int.MAX_VALUE).first().size) // 101..150
+        // A window shows only the newest of them.
+        assertEquals(listOf("m150", "m149"), repo.observeMessages("hiking", 2).first().map { it.id })
+
+        assertEquals(Result.Success(false), repo.loadOlder("hiking")) // reached seq 51: right after the gap's start
+        assertEquals(null, dao.getRoom("hiking")?.gapBeforeSeq)
+        assertTrue(dao.hasSeq("hiking", 51) && dao.hasSeq("hiking", 150))
+        assertEquals("m50", repo.observeMessages("hiking", Int.MAX_VALUE).first().last().id) // gap closed: the cache shows again
+        assertEquals(300L, dao.getRoom("hiking")?.syncedSeq)
+        assertEquals(Result.Success(false), repo.loadOlder("hiking")) // nothing left: no request
+        assertEquals(2, socket.sentFrames().count { it is ClientFrame.History })
+    }
+
+    @Test
+    fun `room hints in a burst become one sync, resuming before the lowest`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":10}""")
+        socket.sent.clear()
+
+        socket.receive("""{"type":"room_hint","roomId":"hiking","seq":12}""")
+        socket.receive("""{"type":"room_hint","roomId":"hiking","seq":11}""")
+        socket.receive("""{"type":"room_hint","roomId":"hiking","seq":13}""")
+        assertTrue(socket.sentFrames().isEmpty())
+
+        advanceTimeBy(ChatRepositoryImpl.HINT_DEBOUNCE_MS + 1)
+        val syncs = socket.sentFrames().filterIsInstance<ClientFrame.Sync>()
+        assertEquals(listOf(SyncCursor("hiking", sinceSeq = 10L)), syncs.single().rooms)
+    }
+
+    @Test
+    fun `a hint below the watermark syncs only when that message is missing`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":10}""")
+        socket.receive(msgJson("m9", seq = 9))
+        socket.sent.clear()
+
+        socket.receive("""{"type":"room_hint","roomId":"hiking","seq":9}""") // have it
+        advanceTimeBy(ChatRepositoryImpl.HINT_DEBOUNCE_MS + 1)
+        assertTrue(socket.sentFrames().isEmpty())
+
+        socket.receive("""{"type":"room_hint","roomId":"hiking","seq":8}""") // stored late, after 10
+        advanceTimeBy(ChatRepositoryImpl.HINT_DEBOUNCE_MS + 1)
+        assertEquals(SyncCursor("hiking", sinceSeq = 7L), (socket.sentFrames().single() as ClientFrame.Sync).rooms.single())
+    }
+
+    @Test
+    fun `the focused room is sent now and again on every connection`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.focusRoom("hiking", visible = true)
+        assertEquals(ClientFrame.Focus("hiking"), socket.sentFrames().last())
+
+        socket.sent.clear()
+        repo.onConnected()
+        assertTrue(ClientFrame.Focus("hiking") in socket.sentFrames())
+
+        // Another room's screen took over before this one's hid: the late "hidden" doesn't clear it.
+        repo.focusRoom("books", visible = true)
+        repo.focusRoom("hiking", visible = false)
+        repo.focusRoom("books", visible = false)
+        assertEquals(
+            listOf(ClientFrame.Focus("books"), ClientFrame.Focus(null)),
+            socket.sentFrames().filterIsInstance<ClientFrame.Focus>().takeLast(2),
+        )
     }
 
     @Test

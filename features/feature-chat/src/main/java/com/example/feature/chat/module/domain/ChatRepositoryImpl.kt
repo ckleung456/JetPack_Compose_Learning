@@ -1,5 +1,6 @@
 package com.example.feature.chat.module.domain
 
+import com.example.auth.data.DeviceIdRepository
 import com.example.domain.EmptyResult
 import com.example.domain.Result
 import com.example.feature.chat.model.di.ChatScope
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
@@ -37,9 +39,22 @@ class ChatRepositoryImpl @Inject constructor(
     private val dao: ChatDao,
     private val remote: ChatRemoteDataSource,
     private val profiles: ChatProfileRepository,
+    private val deviceIds: DeviceIdRepository,
     private val clock: ChatClock,
     @ChatScope private val scope: CoroutineScope,
 ) : ChatRepository, ChatSyncHandler {
+
+    /** The room on screen, told to the server now and again on every connection. */
+    @Volatile private var focusedRoom: String? = null
+
+    /**
+     * Rooms synced on the current connection (their [ServerFrame.SyncDone] came). From then on the socket carries
+     * every new message of the room, so live messages move the room's watermark too.
+     */
+    private val syncedOnConnection: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Rooms with a hint-triggered sync waiting, and the lowest seq hinted for each. */
+    private val pendingHints = ConcurrentHashMap<String, Long>()
 
     override val connectionState: StateFlow<ConnectionState> get() = remote.connectionState
 
@@ -51,8 +66,8 @@ class ChatRepositoryImpl @Inject constructor(
 
     override fun observeTotalUnread(): Flow<Int> = dao.observeTotalUnread().distinctUntilChanged()
 
-    override fun observeMessages(roomId: String): Flow<List<ChatMessage>> =
-        dao.observeMessages(roomId).map { messages -> messages.map { it.toDomain() } }
+    override fun observeMessages(roomId: String, limit: Int): Flow<List<ChatMessage>> =
+        dao.observeMessages(roomId, limit).map { messages -> messages.map { it.toDomain() } }
 
     override suspend fun createRoom(name: String): Result<RoomSummary, ChatError> {
         if (!RoomNames.isValid(name)) return Result.Error(ChatError.InvalidName)
@@ -168,25 +183,102 @@ class ChatRepositoryImpl @Inject constructor(
         remote.send(ClientFrame.Leave(roomId))
     }
 
+    // A pushed message never moves the room's watermark: pushes can be coalesced or arrive out of order, so the
+    // messages before it may still be missing.
     override suspend fun onPushMessage(payload: ChatPushPayload): ChatMessage? =
         storeIncoming(payload.toFrame())?.toDomain()
+
+    override fun focusRoom(roomId: String, visible: Boolean) {
+        val focus = when {
+            visible -> roomId
+            focusedRoom == roomId -> null
+            else -> return // another room took the focus meanwhile
+        }
+        focusedRoom = focus
+        // Offline is fine: onConnected tells the next connection.
+        remote.send(ClientFrame.Focus(focus))
+    }
+
+    override suspend fun loadOlder(roomId: String): Result<Boolean, ChatError> {
+        val room = dao.getRoom(roomId) ?: return Result.Success(false)
+        val before = room.gapBeforeSeq ?: return Result.Success(false)
+        val after = room.gapAfterSeq ?: 0
+        val reply = remote.request(
+            build = { reqId -> ClientFrame.History(reqId = reqId, roomId = roomId, beforeSeq = before, limit = ChatRepository.PAGE_SIZE) },
+            match = { reqId, frame -> (frame as? ServerFrame.HistoryResult)?.takeIf { it.reqId == reqId } },
+        )
+        return when (reply) {
+            is Result.Error -> reply
+            is Result.Success -> {
+                val page = reply.data
+                page.messages.forEach { storeIncoming(it) }
+                val lowest = page.messages.mapNotNull { it.seq }.minOrNull()
+                // Closed once the page reaches what was stored before the gap, or there is nothing older.
+                val closed = !page.hasMore || lowest == null || lowest <= after + 1
+                dao.setGapBefore(roomId, if (closed) null else lowest)
+                Result.Success(!closed)
+            }
+        }
+    }
 
     override suspend fun processIncoming() {
         // Messages still "sending" from a previous run will never be acked now.
         dao.replaceStatus(from = MessageStatus.SENDING, to = MessageStatus.FAILED)
         remote.frames.collect { frame ->
             when (frame) {
-                is ServerFrame.Msg -> storeIncoming(frame)
+                is ServerFrame.Msg -> {
+                    storeIncoming(frame)
+                    frame.seq?.let { advanceIfSynced(frame.roomId, it) }
+                }
                 is ServerFrame.Ack -> {
                     dao.updateStatusAndTime(frame.id, MessageStatus.SENT, frame.sentAt, frame.seq)
-                    dao.getMessage(frame.id)?.let { dao.updateLastMessage(it.roomId, frame.sentAt, it.text) }
+                    dao.getMessage(frame.id)?.let { stored ->
+                        dao.updateLastMessage(stored.roomId, frame.sentAt, stored.text)
+                        frame.seq?.let { advanceIfSynced(stored.roomId, it) }
+                    }
                 }
+                is ServerFrame.SyncDone -> onSyncDone(frame)
+                is ServerFrame.RoomHint -> onRoomHint(frame)
                 // Over the per-user or per-room send limit: offer a resend now rather than after the ack timeout.
                 is ServerFrame.Error -> if (frame.code == ServerFrame.Error.CODE_RATE_LIMITED && frame.id != null) {
                     markFailed(frame.id)
                 }
                 else -> Unit // replies to requests are picked up by ChatRemoteDataSource.request
             }
+        }
+    }
+
+    private suspend fun advanceIfSynced(roomId: String, seq: Long) {
+        if (roomId in syncedOnConnection) dao.advanceSyncedSeq(roomId, seq)
+    }
+
+    /** One room of a sync is complete up to [ServerFrame.SyncDone.upToSeq]; a truncated one leaves a gap behind. */
+    private suspend fun onSyncDone(done: ServerFrame.SyncDone) {
+        val room = dao.getRoom(done.roomId) ?: return
+        if (done.truncated && done.oldestSeq != null) {
+            dao.openGap(done.roomId, afterSeq = room.syncedSeq ?: 0, beforeSeq = done.oldestSeq)
+        }
+        dao.advanceSyncedSeq(done.roomId, done.upToSeq)
+        syncedOnConnection += done.roomId
+    }
+
+    /**
+     * A large room has messages up to [ServerFrame.RoomHint.seq]. A burst of hints becomes one sync shortly after the
+     * first, resuming before the lowest hinted seq: messages can be stored in a different order than they were
+     * numbered, so a hint below the watermark can still be for a message this device doesn't have.
+     */
+    private suspend fun onRoomHint(hint: ServerFrame.RoomHint) {
+        val room = dao.getRoom(hint.roomId) ?: return
+        if (hint.seq <= (room.syncedSeq ?: 0) && dao.hasSeq(hint.roomId, hint.seq)) return
+        if (pendingHints.putIfAbsent(hint.roomId, hint.seq) != null) {
+            pendingHints.merge(hint.roomId, hint.seq) { a, b -> minOf(a, b) }
+            return
+        }
+        scope.launch {
+            delay(HINT_DEBOUNCE_MS.milliseconds)
+            val lowest = pendingHints.remove(hint.roomId) ?: return@launch
+            val synced = dao.getRoom(hint.roomId)?.syncedSeq ?: 0
+            remote.send(ClientFrame.Sync(listOf(SyncCursor(roomId = hint.roomId, sinceSeq = minOf(synced, lowest - 1)))))
         }
     }
 
@@ -201,6 +293,7 @@ class ChatRepositoryImpl @Inject constructor(
     }
 
     override suspend fun onConnected(localPushToken: PushToken?) {
+        syncedOnConnection.clear()
         val profile = profiles.current()
         val rooms = dao.getRooms()
         remote.send(
@@ -208,17 +301,20 @@ class ChatRepositoryImpl @Inject constructor(
                 userId = profile.userId,
                 name = profile.displayName,
                 rooms = rooms.map { it.toDto() },
+                deviceId = deviceIds.deviceId(),
             )
         )
         if (localPushToken != null) {
             remote.send(ClientFrame.RegisterPush(provider = localPushToken.type.wireName, token = localPushToken.token))
         }
+        focusedRoom?.let { remote.send(ClientFrame.Focus(it)) }
         if (rooms.isNotEmpty()) {
             remote.send(
                 ClientFrame.Sync(
                     rooms.map {
-                        // By seq when we have one; by time for rooms whose messages all predate sequence numbers.
-                        val seq = dao.latestSeq(it.roomId)
+                        // From the watermark; until a v3 sync set one, after the highest stored seq; by time for
+                        // rooms whose messages all predate sequence numbers.
+                        val seq = it.syncedSeq ?: dao.latestSeq(it.roomId)
                         SyncCursor(
                             roomId = it.roomId,
                             since = if (seq == null) dao.latestServerTime(it.roomId) ?: 0 else null,
@@ -233,5 +329,8 @@ class ChatRepositoryImpl @Inject constructor(
     companion object {
         /** How long to wait for the server's ack before offering a resend. */
         const val ACK_TIMEOUT_MS = 10_000L
+
+        /** Hints for a room within this window become one sync. */
+        const val HINT_DEBOUNCE_MS = 500L
     }
 }
