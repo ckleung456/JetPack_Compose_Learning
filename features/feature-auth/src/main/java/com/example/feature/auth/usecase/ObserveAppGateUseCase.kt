@@ -29,21 +29,33 @@ class ObserveAppGateUseCase @Inject constructor(
 ) : FlowUseCase<Unit, AppGate, AppGate>() {
 
     override suspend fun flowWork(input: Unit): Flow<AppGate> =
-        combine(modes.mode, sessions.state, checks.state) { mode, session, check -> gate(mode, session, check) }
+        combine(modes.mode, sessions.state, checks.state) { mode, session, check ->
+            gate(
+                mode = mode,
+                session = session,
+                check = check
+            )
+        }
             .distinctUntilChanged()
 
-    private fun gate(mode: AppMode, session: SessionState, check: ServerCheck): AppGate = when (mode) {
-        AppMode.UNSET -> when (check) {
-            ServerCheck.UNREACHABLE -> AppGate.ServerUnreachable(health.serverUrl)
-            else -> AppGate.ChooseMode(health.serverUrl, isChecking = check == ServerCheck.CHECKING)
-        }
-        AppMode.LOCAL -> AppGate.App(AppMode.LOCAL)
-        AppMode.SERVER -> when (session) {
-            SessionState.Loading -> AppGate.Loading
-            SessionState.SignedOut -> AppGate.SignIn
-            is SessionState.SignedIn -> AppGate.App(AppMode.SERVER)
-        }
-    }
+    private fun gate(mode: AppMode, session: SessionState, check: ServerCheck): AppGate =
+        when (mode) {
+            AppMode.UNSET -> when (check) {
+                ServerCheck.UNREACHABLE -> AppGate.ServerUnreachable(serverUrl = health.serverUrl)
+                else -> AppGate.ChooseMode(
+                    serverUrl = health.serverUrl,
+                    isChecking = check == ServerCheck.CHECKING
+                )
+            }
 
-    override suspend fun onSucceedDataHandling(intermediate: AppGate) = UseCaseOutputWithStatus.Success(intermediate)
+            AppMode.LOCAL -> AppGate.App(mode = AppMode.LOCAL)
+            AppMode.SERVER -> when (session) {
+                SessionState.Loading -> AppGate.Loading
+                SessionState.SignedOut -> AppGate.SignIn
+                is SessionState.SignedIn -> AppGate.App(mode = AppMode.SERVER)
+            }
+        }
+
+    override suspend fun onSucceedDataHandling(intermediate: AppGate) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

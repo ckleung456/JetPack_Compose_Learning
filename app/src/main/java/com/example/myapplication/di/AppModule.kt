@@ -24,7 +24,7 @@ object AppModule {
     fun provideDb(
         @ApplicationContext context: Context
     ): MyAppDatabase = Room.databaseBuilder(context, MyAppDatabase::class.java, DB_NAME)
-        .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5)
+        .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5, MyAppDatabase.MIGRATION_5_6)
         // Only for versions without a written migration (before 2).
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()

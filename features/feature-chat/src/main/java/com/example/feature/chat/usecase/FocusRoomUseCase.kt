@@ -20,5 +20,6 @@ class FocusRoomUseCase @Inject constructor(
         emit(repository.focusRoom(input.roomId, input.visible))
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Unit) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

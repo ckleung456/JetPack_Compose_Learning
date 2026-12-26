@@ -15,14 +15,25 @@ class ObserveChatAccountUseCase @Inject constructor(
     private val profiles: ChatProfileRepository,
 ) : FlowUseCase<Unit, ChatAccount, ChatAccount>() {
 
-    override suspend fun flowWork(input: Unit): Flow<ChatAccount> = profiles.identity.mapNotNull { identity ->
-        when (identity) {
-            ChatIdentity.Unavailable -> null
-            ChatIdentity.NeedsName -> ChatAccount(displayName = "", needsName = true, canSignOut = false)
-            is ChatIdentity.Ready ->
-                ChatAccount(identity.profile.displayName, needsName = false, canSignOut = identity.isAccount)
-        }
-    }
+    override suspend fun flowWork(input: Unit): Flow<ChatAccount> =
+        profiles.identity.mapNotNull { identity ->
+            when (identity) {
+                ChatIdentity.Unavailable -> null
+                ChatIdentity.NeedsName -> ChatAccount(
+                    displayName = "",
+                    needsName = true,
+                    canSignOut = false
+                )
 
-    override suspend fun onSucceedDataHandling(intermediate: ChatAccount) = UseCaseOutputWithStatus.Success(intermediate)
+                is ChatIdentity.Ready ->
+                    ChatAccount(
+                        identity.profile.displayName,
+                        needsName = false,
+                        canSignOut = identity.isAccount
+                    )
+            }
+        }
+
+    override suspend fun onSucceedDataHandling(intermediate: ChatAccount) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

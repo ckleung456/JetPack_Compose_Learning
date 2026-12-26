@@ -28,5 +28,6 @@ internal object JPushPayloads {
     }
 
     private fun JsonObject.primitives(): Map<String, String> =
-        entries.mapNotNull { (key, value) -> (value as? JsonPrimitive)?.let { key to it.content } }.toMap()
+        entries.mapNotNull { (key, value) -> (value as? JsonPrimitive)?.let { key to it.content } }
+            .toMap()
 }

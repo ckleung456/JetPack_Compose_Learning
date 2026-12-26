@@ -8,7 +8,41 @@ data class ChatRoom(
     /** When the room last had a message, or when it was joined if it has none. Rooms sort by this. */
     val activityAt: Long,
     val unreadCount: Int,
+    /** A join or leave the server hasn't confirmed yet; the user can retry it. Null once the server has it. */
+    val pending: RoomPending? = null,
+    /** A join or leave of this room is on its way to the server (from the user, or retried on reconnect). */
+    val isUpdating: Boolean = false,
 )
+
+/**
+ * A change to a room's membership that this device made but the server hasn't confirmed: the request couldn't be
+ * sent (offline), timed out or failed. The room stays on the device in this state until the user retries.
+ */
+enum class RoomPending {
+    /** On the device, but not yet joined on the server: no messages come in, and sending is refused. */
+    JOIN,
+
+    /** Still a member on the server: messages still come in, but without notifications. */
+    LEAVE,
+}
+
+/** How one background (REST) attempt at a pending join or leave went, and so what the retry job does next. */
+enum class BackgroundRoomOutcome {
+    /** The server has it; the room is no longer pending. */
+    DONE,
+
+    /** Not now (no network, a timeout, a busy or failing server): try again later. */
+    RETRY_LATER,
+
+    /** The server refused the access token (401): stop if that ended the session, else try again later. */
+    UNAUTHORIZED,
+
+    /** The server has no REST route for it (older than these routes): stop; the socket finishes it. */
+    UNSUPPORTED,
+
+    /** The server refused this request; the room stays pending for the socket or the user's Retry. */
+    REFUSED,
+}
 
 /** A room found by search, which may or may not be joined yet. */
 data class RoomSummary(

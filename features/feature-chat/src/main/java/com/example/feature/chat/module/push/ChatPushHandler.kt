@@ -21,6 +21,11 @@ class ChatPushHandler @Inject constructor(
         val payload = ChatPushPayload.from(data) ?: return
         val message = repository.onPushMessage(payload) ?: return // duplicate, or a room we've left
         val alreadyShown = data[PushMessageHandler.KEY_NOTIFICATION_SHOWN] == "true"
-        if (!message.isMine && !alreadyShown && !payload.silent) notifier.showMessage(payload.roomName, message)
+        if (!message.isMine && !alreadyShown && !payload.silent) {
+            notifier.showMessage(
+                payload.roomName,
+                message
+            )
+        }
     }
 }

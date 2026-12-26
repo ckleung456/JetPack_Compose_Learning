@@ -2,6 +2,7 @@ package com.example.feature.auth.ui.common
 
 import com.example.auth.biometric.BiometricChallenge
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.auth.model.domain.BioEnrollmentPending
 import com.example.feature.auth.model.domain.BiometricEnrollment
 import com.example.feature.auth.model.domain.BiometricEnrollmentStep
 import com.example.feature.auth.model.domain.CompleteSignInInput
@@ -21,12 +22,13 @@ class BiometricEnrollmentFlow @Inject constructor(
     private val prepareEnrollment: PrepareBiometricEnrollmentUseCase,
     private val completeSignIn: CompleteSignInUseCase,
 ) {
-    private class Pending(val staged: StagedSignIn, val password: String, var challenge: BiometricChallenge? = null)
-
-    private var pending: Pending? = null
+    private var pending: BioEnrollmentPending? = null
 
     suspend fun start(staged: StagedSignIn, password: String): BiometricEnrollmentStep {
-        pending = Pending(staged, password)
+        pending = BioEnrollmentPending(
+            staged = staged,
+            password = password
+        )
         return if (staged.offerBiometric) BiometricEnrollmentStep.Offer else finish()
     }
 
@@ -49,10 +51,20 @@ class BiometricEnrollmentFlow @Inject constructor(
         return finish(enroll = result == BiometricPromptResult.SUCCEEDED && challenge != null)
     }
 
-    private suspend fun finish(enroll: Boolean = false, declined: Boolean = false): BiometricEnrollmentStep {
+    private suspend fun finish(
+        enroll: Boolean = false,
+        declined: Boolean = false
+    ): BiometricEnrollmentStep {
         val current = pending ?: return BiometricEnrollmentStep.Done
-        val enrollment = current.challenge?.takeIf { enroll }?.let { BiometricEnrollment(it, current.password) }
-        return when (val output = completeSignIn(CompleteSignInInput(current.staged, enrollment, declined)).awaitOutcome()) {
+        val enrollment =
+            current.challenge?.takeIf { enroll }?.let { BiometricEnrollment(it, current.password) }
+        return when (val output = completeSignIn(
+            CompleteSignInInput(
+                current.staged,
+                enrollment,
+                declined
+            )
+        ).awaitOutcome()) {
             is UseCaseOutputWithStatus.Failed -> BiometricEnrollmentStep.Failed(output.error)
             else -> {
                 pending = null

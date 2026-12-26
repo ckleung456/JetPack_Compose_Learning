@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.feature.chat.model.local.LocalChatProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -13,9 +14,6 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
-
-/** This install's own chat identity, used without the server: a random id, and the name chosen on first use. */
-data class LocalChatProfile(val userId: String, val displayName: String?)
 
 /** The chat identity without the server (no account), in the app's shared DataStore. */
 @Singleton
@@ -27,7 +25,9 @@ class LocalChatProfileRepository @Inject constructor(
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
         .map { prefs ->
             val id = prefs[USER_ID] ?: ensureUserId()
-            LocalChatProfile(userId = id, displayName = prefs[DISPLAY_NAME]?.takeIf { it.isNotBlank() })
+            LocalChatProfile(
+                userId = id,
+                displayName = prefs[DISPLAY_NAME]?.takeIf { it.isNotBlank() })
         }
         .distinctUntilChanged()
 
@@ -37,7 +37,9 @@ class LocalChatProfileRepository @Inject constructor(
 
     private suspend fun ensureUserId(): String {
         var id = ""
-        dataStore.edit { prefs -> id = prefs[USER_ID] ?: UUID.randomUUID().toString().also { prefs[USER_ID] = it } }
+        dataStore.edit { prefs ->
+            id = prefs[USER_ID] ?: UUID.randomUUID().toString().also { prefs[USER_ID] = it }
+        }
         return id
     }
 

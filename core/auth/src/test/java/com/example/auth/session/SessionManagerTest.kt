@@ -12,6 +12,7 @@ import com.example.auth.sessionManager
 import com.example.auth.stored
 import com.example.domain.Result
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -65,6 +66,7 @@ class SessionManagerTest {
         assertEquals("refresh-2", local.session?.refreshToken)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `concurrent refreshes for the same rejected token make one network call`() = runTest {
         local.session = stored(1)

@@ -12,7 +12,9 @@ sealed interface UiText {
     data class DynamicString(val value: String) : UiText
 
     class StringResource(@StringRes val id: Int, vararg val args: Any) : UiText {
-        override fun equals(other: Any?) = other is StringResource && id == other.id && args.contentEquals(other.args)
+        override fun equals(other: Any?) =
+            other is StringResource && id == other.id && args.contentEquals(other.args)
+
         override fun hashCode() = 31 * id + args.contentHashCode()
     }
 

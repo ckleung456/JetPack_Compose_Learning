@@ -253,6 +253,62 @@ describe("Hub (authenticated)", () => {
     expect(await store.members("hiking")).toEqual(["alice"]);
   });
 
+  it("answers join and leave that carry a reqId once the change is stored, and is fine with retries", async () => {
+    const alice = await connect("alice", []);
+    const books = { roomId: "books", roomName: "Books" };
+
+    await hub.receive(alice, JSON.stringify({ type: "join", ...books, reqId: "j1" }));
+    await hub.receive(alice, JSON.stringify({ type: "join", ...books, reqId: "j2" })); // a retry after a lost reply
+    expect(alice.of("join_result")).toEqual([
+      { type: "join_result", reqId: "j1", room: books },
+      { type: "join_result", reqId: "j2", room: books },
+    ]);
+    expect(await store.isMember("alice", "books")).toBe(true);
+
+    await hub.receive(alice, JSON.stringify({ type: "leave", roomId: "books", reqId: "l1" }));
+    await hub.receive(alice, JSON.stringify({ type: "leave", roomId: "books", reqId: "l2" }));
+    expect(alice.of("leave_result")).toEqual([
+      { type: "leave_result", reqId: "l1", roomId: "books" },
+      { type: "leave_result", reqId: "l2", roomId: "books" },
+    ]);
+    expect(await store.isMember("alice", "books")).toBe(false);
+  });
+
+  it("welcomes a v4 hello with its version, and sends nothing new to older apps", async () => {
+    const v4 = new FakeConn();
+    hub.attach(v4, "alice", "sid-a", "ALICE");
+    await hub.receive(v4, JSON.stringify({ type: "hello", rooms: [hiking], v: 4 }));
+    expect(v4.frames).toEqual([{ type: "welcome", v: 4 }]);
+
+    const v3 = new FakeConn();
+    hub.attach(v3, "bob", "sid-b", "BOB");
+    await hub.receive(v3, JSON.stringify({ type: "hello", rooms: [hiking], v: 3 }));
+    expect(v3.frames).toEqual([]);
+  });
+
+  it("keeps join and leave without a reqId fire-and-forget", async () => {
+    const alice = await connect("alice", []);
+    await hub.receive(alice, JSON.stringify({ type: "join", roomId: "books", roomName: "Books" }));
+    await hub.receive(alice, JSON.stringify({ type: "leave", roomId: "books" }));
+    expect(alice.frames).toEqual([]);
+  });
+
+  it("answers a frame that fails on the server with an internal error carrying its reqId or message id", async () => {
+    const alice = await connect("alice");
+    const broken = () => Promise.reject(new Error("db down"));
+    store.addMember = broken;
+    await expect(
+      hub.receive(alice, JSON.stringify({ type: "join", roomId: "books", roomName: "Books", reqId: "j1" }))
+    ).rejects.toThrow("db down");
+    store.getMessage = broken;
+    await expect(send(alice, "m1")).rejects.toThrow("db down");
+
+    expect(alice.of("error")).toEqual([
+      { type: "error", code: "internal", reqId: "j1" },
+      { type: "error", code: "internal", id: "m1" },
+    ]);
+  });
+
   it("closes connections that flood it", async () => {
     const alice = await connect("alice");
     for (let i = 0; i < 120; i++) await hub.receive(alice, JSON.stringify({ type: "leave", roomId: "x" }));
@@ -297,6 +353,14 @@ describe("protocol", () => {
   it("rejects rooms whose id does not match their name", () => {
     expect(parseClientFrame(JSON.stringify({ type: "join", roomId: "other", roomName: "Hiking" }))).toBeNull();
     expect(parseClientFrame(JSON.stringify({ type: "join", roomId: "hiking", roomName: " Hiking " }))).not.toBeNull();
+  });
+
+  it("accepts join and leave with or without a reqId, and rejects a bad one", () => {
+    expect(parseClientFrame(JSON.stringify({ type: "join", ...hiking, reqId: "r1" }))).not.toBeNull();
+    expect(parseClientFrame(JSON.stringify({ type: "join", ...hiking }))).not.toBeNull();
+    expect(parseClientFrame(JSON.stringify({ type: "leave", roomId: "hiking", reqId: "r1" }))).not.toBeNull();
+    expect(parseClientFrame(JSON.stringify({ type: "leave", roomId: "hiking", reqId: 5 }))).toBeNull();
+    expect(parseClientFrame(JSON.stringify({ type: "join", ...hiking, reqId: "" }))).toBeNull();
   });
 
   it("accepts a v2 hello without userId and sync cursors by seq or time", () => {

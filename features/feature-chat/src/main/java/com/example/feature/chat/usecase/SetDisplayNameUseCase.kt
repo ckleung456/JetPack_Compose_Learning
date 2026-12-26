@@ -36,5 +36,6 @@ class SetDisplayNameUseCase @Inject constructor(
         }
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: String) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: String) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

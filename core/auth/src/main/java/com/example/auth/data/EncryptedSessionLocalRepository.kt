@@ -26,6 +26,10 @@ class EncryptedSessionLocalRepository @Inject constructor(
     @AuthSessionStore private val dataStore: DataStore<Preferences>,
     private val cipher: SessionCipher,
 ) : SessionLocalRepository {
+    companion object {
+        private const val TAG = "SessionStore"
+        private val SESSION = stringPreferencesKey("session.v1")
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -37,10 +41,11 @@ class EncryptedSessionLocalRepository @Inject constructor(
             return null
         }
         return try {
-            json.decodeFromString(StoredSession.serializer(), cipher.decrypt(Base64.decode(sealed, Base64.NO_WRAP)).decodeToString())
+            json.decodeFromString(
+                StoredSession.serializer(),
+                cipher.decrypt(Base64.decode(sealed, Base64.NO_WRAP)).decodeToString()
+            )
         } catch (e: Exception) {
-            // Key invalidated (e.g. data restored onto another device) or data corrupt: the session is unrecoverable,
-            // so forget it and let the user sign in again.
             Log.w(TAG, "Stored session can't be decrypted; clearing it", e)
             clear()
             null
@@ -55,10 +60,5 @@ class EncryptedSessionLocalRepository @Inject constructor(
 
     override suspend fun clear() {
         dataStore.edit { it.remove(SESSION) }
-    }
-
-    private companion object {
-        const val TAG = "SessionStore"
-        val SESSION = stringPreferencesKey("session.v1")
     }
 }

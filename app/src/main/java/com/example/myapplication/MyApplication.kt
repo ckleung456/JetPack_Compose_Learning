@@ -3,6 +3,8 @@ package com.example.myapplication
 import android.app.Application
 import android.os.Build
 import android.os.Process
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import com.example.feature.auth.module.push.DeviceRegistrar
 import com.example.feature.chat.module.network.ChatConnectionManager
 import com.example.push.PushManager
@@ -11,11 +13,20 @@ import java.io.File
 import javax.inject.Inject
 
 @HiltAndroidApp
-class MyApplication : Application() {
+class MyApplication : Application(), Configuration.Provider {
 
-    @Inject lateinit var pushManager: PushManager
-    @Inject lateinit var chatConnectionManager: ChatConnectionManager
-    @Inject lateinit var deviceRegistrar: DeviceRegistrar
+    @Inject
+    lateinit var pushManager: PushManager
+    @Inject
+    lateinit var chatConnectionManager: ChatConnectionManager
+    @Inject
+    lateinit var deviceRegistrar: DeviceRegistrar
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    /** WorkManager builds workers through Hilt (chat's background retry of pending joins and leaves). */
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
     override fun onCreate() {
         super.onCreate()
@@ -34,7 +45,9 @@ class MyApplication : Application() {
         val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             getProcessName()
         } else {
-            runCatching { File("/proc/${Process.myPid()}/cmdline").readText().trimEnd(Char(0)) }.getOrNull()
+            runCatching {
+                File("/proc/${Process.myPid()}/cmdline").readText().trimEnd(Char(0))
+            }.getOrNull()
         }
         // If the name can't be read, behave as before rather than turning chat off.
         return name == null || name == packageName

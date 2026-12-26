@@ -14,5 +14,6 @@ class ObserveSessionUseCase @Inject constructor(
 
     override suspend fun flowWork(input: Unit): Flow<SessionState> = sessions.state
 
-    override suspend fun onSucceedDataHandling(intermediate: SessionState) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: SessionState) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

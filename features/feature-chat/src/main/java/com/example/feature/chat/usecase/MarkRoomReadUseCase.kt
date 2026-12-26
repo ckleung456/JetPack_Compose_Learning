@@ -22,5 +22,6 @@ class MarkRoomReadUseCase @Inject constructor(
         emit(Unit)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Unit) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

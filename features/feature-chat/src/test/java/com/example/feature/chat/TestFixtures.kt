@@ -1,5 +1,8 @@
 package com.example.feature.chat
 
+import com.example.feature.chat.model.domain.BackgroundRoomOutcome
+import com.example.feature.chat.module.network.ChatMembershipRemote
+import com.example.feature.chat.module.sync.PendingRoomsScheduler
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -18,6 +21,7 @@ import com.example.feature.chat.model.domain.ChatRoom
 import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.model.domain.MessageStatus
 import com.example.feature.chat.model.domain.RoomNames
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.local.ChatMessageEntity
 import com.example.feature.chat.model.local.ChatRoomEntity
@@ -91,6 +95,15 @@ class FakeChatSocket : ChatSocket {
     var onConnect: () -> Unit = { state.value = ConnectionState.CONNECTED }
     var reply: (ClientFrame) -> String? = { null }
 
+    /** Answers joins and leaves that carry a reqId as the server does (unless [reply] answers them); false: no answer. */
+    var answerMemberships = true
+
+    /**
+     * The fake server's protocol version: 4 welcomes a v4 hello and answers joins and leaves; 3 (an older server) does
+     * neither.
+     */
+    var serverVersion = 4
+
     override fun connect() {
         connectCalls++
         onConnect()
@@ -104,11 +117,26 @@ class FakeChatSocket : ChatSocket {
     override fun send(text: String): Boolean {
         if (state.value != ConnectionState.CONNECTED) return false
         sent += text
-        reply(decodeClientFrame(text))?.let { _incoming.tryEmit(it) }
+        val frame = decodeClientFrame(text)
+        (reply(frame) ?: serverReply(frame))?.let { _incoming.tryEmit(it) }
         return true
     }
 
+    private fun serverReply(frame: ClientFrame): String? = when {
+        serverVersion < 4 -> null
+        frame is ClientFrame.Hello && frame.v >= 4 -> """{"type":"welcome","v":$serverVersion}"""
+        !answerMemberships -> null
+        frame is ClientFrame.Join && frame.reqId != null ->
+            """{"type":"join_result","reqId":"${frame.reqId}","room":{"roomId":"${frame.roomId}","roomName":"${frame.roomName}"}}"""
+        frame is ClientFrame.Leave && frame.reqId != null ->
+            """{"type":"leave_result","reqId":"${frame.reqId}","roomId":"${frame.roomId}"}"""
+        else -> null
+    }
+
     suspend fun receive(json: String) = _incoming.emit(json)
+
+    /** Delivers [json] to whoever is collecting [incoming] now, without suspending. */
+    fun receiveNow(json: String) = _incoming.tryEmit(json)
 
     fun sentFrames(): List<ClientFrame> = sent.map(::decodeClientFrame)
 }
@@ -135,6 +163,7 @@ class FakeChatNotifier : ChatNotifier {
 /** In-memory [ChatRepository] for ViewModel tests. */
 class FakeChatRepository : ChatRepository {
     override val connectionState = MutableStateFlow(ConnectionState.CONNECTED)
+    override val updatingRooms = MutableStateFlow<Set<String>>(emptySet())
     val rooms = MutableStateFlow<List<ChatRoom>>(emptyList())
     val messages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
 
@@ -143,6 +172,13 @@ class FakeChatRepository : ChatRepository {
     }
     var searchResult: (String) -> Result<List<RoomSummary>, ChatError> = { Result.Success(emptyList()) }
     val joined = mutableListOf<RoomSummary>()
+
+    /** What joining and deleting return. A failure leaves the room pending, as the real repository does. */
+    var joinResult: EmptyResult<ChatError> = Result.Success(Unit)
+    var deleteResult: EmptyResult<ChatError> = Result.Success(Unit)
+
+    /** When set, joining and deleting wait for it, as for a request still on its way to the server. */
+    var commandGate: CompletableDeferred<Unit>? = null
     val sentTexts = mutableListOf<Pair<String, String>>()
     val resent = mutableListOf<String>()
     val markedRead = mutableListOf<String>()
@@ -154,8 +190,19 @@ class FakeChatRepository : ChatRepository {
     override fun observeTotalUnread() = rooms.map { list -> list.sumOf { it.unreadCount } }
     override fun observeMessages(roomId: String, limit: Int) = messages.map { it[roomId].orEmpty().take(limit) }
     override suspend fun createRoom(name: String) = createResult(name)
-    override suspend fun joinRoom(room: RoomSummary) {
+    override suspend fun joinRoom(room: RoomSummary): EmptyResult<ChatError> {
         joined += room
+        commandGate?.await()
+        val pending = if (joinResult is Result.Error) RoomPending.JOIN else null
+        rooms.update { list ->
+            when {
+                list.any { it.roomId == room.roomId } ->
+                    list.map { if (it.roomId == room.roomId) it.copy(pending = pending) else it }
+                pending != null -> list + room(room.roomId, pending = pending).copy(roomName = room.roomName)
+                else -> list
+            }
+        }
+        return joinResult
     }
     override suspend fun searchRooms(query: String): Result<List<RoomSummary>, ChatError> {
         searches += query
@@ -174,9 +221,14 @@ class FakeChatRepository : ChatRepository {
     override suspend fun markRead(roomId: String) {
         markedRead += roomId
     }
-    override suspend fun deleteRoom(roomId: String) {
+    override suspend fun deleteRoom(roomId: String): EmptyResult<ChatError> {
         deleted += roomId
-        rooms.update { list -> list.filterNot { it.roomId == roomId } }
+        commandGate?.await()
+        rooms.update { list ->
+            if (deleteResult is Result.Error) list.map { if (it.roomId == roomId) it.copy(pending = RoomPending.LEAVE) else it }
+            else list.filterNot { it.roomId == roomId }
+        }
+        return deleteResult
     }
     /** What storing a pushed message returns: the stored message, or null for a duplicate or a left room. */
     var pushResult: (ChatPushPayload) -> ChatMessage? = { null }
@@ -189,6 +241,34 @@ class FakeChatRepository : ChatRepository {
     override fun focusRoom(roomId: String, visible: Boolean) {
         focus += roomId to visible
     }
+    var backgroundSchedules = 0
+    /** What each background (REST) attempt answers, by room; DONE settles the room as the real one does. */
+    var backgroundOutcome: (String) -> BackgroundRoomOutcome = { BackgroundRoomOutcome.DONE }
+    val finishedInBackground = mutableListOf<String>()
+    /** Runs at each background attempt, before it answers (e.g. to sign out, or make another room pending). */
+    var onBackgroundAttempt: (String) -> Unit = {}
+    override suspend fun pendingRooms() =
+        rooms.value.filter { it.pending != null }.map { RoomSummary(it.roomId, it.roomName) }
+    override suspend fun schedulePendingInBackground() {
+        if (rooms.value.any { it.pending != null }) backgroundSchedules++
+    }
+    override suspend fun finishPendingInBackground(roomId: String): BackgroundRoomOutcome {
+        finishedInBackground += roomId
+        onBackgroundAttempt(roomId)
+        val outcome = backgroundOutcome(roomId)
+        if (outcome == BackgroundRoomOutcome.DONE) {
+            rooms.update { list ->
+                list.mapNotNull { room ->
+                    when {
+                        room.roomId != roomId -> room
+                        room.pending == RoomPending.LEAVE -> null
+                        else -> room.copy(pending = null)
+                    }
+                }
+            }
+        }
+        return outcome
+    }
     var loadOlderResult: Result<Boolean, ChatError> = Result.Success(false)
     val loadedOlder = mutableListOf<String>()
     /** When set, [loadOlder] waits for it, as for a page still on its way. */
@@ -200,8 +280,15 @@ class FakeChatRepository : ChatRepository {
     }
 }
 
-fun room(id: String, unread: Int = 0, preview: String? = null, activityAt: Long = 0) =
-    ChatRoom(roomId = id, roomName = id.replaceFirstChar { it.uppercase() }, lastMessagePreview = preview, activityAt = activityAt, unreadCount = unread)
+fun room(id: String, unread: Int = 0, preview: String? = null, activityAt: Long = 0, pending: RoomPending? = null) =
+    ChatRoom(
+        roomId = id,
+        roomName = id.replaceFirstChar { it.uppercase() },
+        lastMessagePreview = preview,
+        activityAt = activityAt,
+        unreadCount = unread,
+        pending = pending,
+    )
 
 fun message(id: String, roomId: String, mine: Boolean = false, status: MessageStatus = MessageStatus.SENT, sentAt: Long = 0) =
     ChatMessage(
@@ -240,6 +327,35 @@ class FakeAccount(
         signOuts += everywhere
         if (signOutResult is Result.Success) state.value = SessionState.SignedOut
         return signOutResult
+    }
+}
+
+/** Records the background retry's scheduling. */
+class FakePendingRoomsScheduler : PendingRoomsScheduler {
+    var scheduled = 0
+    var cancelled = 0
+    override fun schedule() {
+        scheduled++
+    }
+    override fun cancel() {
+        cancelled++
+    }
+}
+
+/** REST joins and leaves: records the calls and answers [outcome]; [gate], when set, holds each call. */
+class FakeMembershipRemote : ChatMembershipRemote {
+    var outcome = BackgroundRoomOutcome.DONE
+    var gate: CompletableDeferred<Unit>? = null
+    val calls = mutableListOf<String>()
+    override suspend fun join(room: RoomSummary): BackgroundRoomOutcome {
+        calls += "join ${room.roomId} ${room.roomName}"
+        gate?.await()
+        return outcome
+    }
+    override suspend fun leave(roomId: String): BackgroundRoomOutcome {
+        calls += "leave $roomId"
+        gate?.await()
+        return outcome
     }
 }
 

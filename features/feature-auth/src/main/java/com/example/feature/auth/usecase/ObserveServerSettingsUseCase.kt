@@ -36,8 +36,14 @@ class ObserveServerSettingsUseCase @Inject constructor(
             declined -> BiometricSetting.OFF
             else -> BiometricSetting.PENDING
         }
-        ServerSettings(mode = mode, serverUrl = health.serverUrl, email = email, biometric = biometric)
+        ServerSettings(
+            mode = mode,
+            serverUrl = health.serverUrl,
+            email = email,
+            biometric = biometric
+        )
     }.distinctUntilChanged()
 
-    override suspend fun onSucceedDataHandling(intermediate: ServerSettings) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: ServerSettings) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

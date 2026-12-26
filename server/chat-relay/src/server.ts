@@ -16,11 +16,14 @@ import { FcmSender, HmsSender, JPushSender, RoutingPushSender, type PushSender }
 import { MemoryRateLimiter, RedisRateLimiter } from "./ratelimit/index.js";
 import { MemorySeq, RedisSeq } from "./seq/index.js";
 import { createStores } from "./store/index.js";
+import type { Stores } from "./store/types.js";
 
 export interface Relay {
   app: FastifyInstance;
   wss: WebSocketServer;
   hub: Hub;
+  /** The database behind the API (for tests and maintenance scripts). */
+  stores: Stores;
   /** Which implementation backs each part: real infrastructure, or the local fallback. */
   modes: { db: "postgres" | "sqlite"; redis: "redis" | "memory"; jwt: "jose" | "mock"; push: string };
   close(): Promise<void>;
@@ -121,6 +124,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     app,
     wss,
     hub,
+    stores,
     modes,
     async close() {
       wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));

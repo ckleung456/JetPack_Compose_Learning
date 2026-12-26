@@ -30,13 +30,15 @@ class HmsPushProvider @Inject constructor(
 
     override fun isAvailable(): Boolean =
         config.isHmsConfigured &&
-            HuaweiApiAvailability.getInstance().isHuaweiMobileServicesAvailable(context) == ConnectionResult.SUCCESS
+                HuaweiApiAvailability.getInstance()
+                    .isHuaweiMobileServicesAvailable(context) == ConnectionResult.SUCCESS
 
     /**
      * getToken blocks on IPC to HMS Core. On older EMUI versions it returns an empty string and the token is
      * delivered to [AppHmsMessageService.onNewToken] instead.
      */
     override suspend fun fetchToken(): String? = withContext(ioDispatcher) {
-        HmsInstanceId.getInstance(context).getToken(config.hmsAppId, TOKEN_SCOPE).takeIf { it.isNotBlank() }
+        HmsInstanceId.getInstance(context).getToken(config.hmsAppId, TOKEN_SCOPE)
+            .takeIf { it.isNotBlank() }
     }
 }

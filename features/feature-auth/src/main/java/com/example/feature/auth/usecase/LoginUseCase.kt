@@ -28,12 +28,23 @@ class LoginUseCase @Inject constructor(
 ) : FlowUseCase<LoginInput, StagedSignIn, StagedSignIn>() {
 
     override suspend fun flowWork(input: LoginInput): Flow<StagedSignIn> = flow {
-        val email = AuthValidation.normalizeEmail(input.email)
+        val email = AuthValidation.normalizeEmail(raw = input.email)
         if (!AuthValidation.isValidEmail(email)) throw ErrorExcept(AuthError.Validation(AuthField.EMAIL))
         if (input.password.isEmpty()) throw ErrorExcept(AuthError.Validation(AuthField.PASSWORD))
-        val grant = remote.login(email, input.password, deviceIds.deviceId()).getOrThrow()
-        emit(StagedSignIn(grant, email, offerBiometric = offer.shouldOffer(email)))
+        val grant = remote.login(
+            email = email,
+            password = input.password,
+            deviceId = deviceIds.deviceId()
+        ).getOrThrow()
+        emit(
+            StagedSignIn(
+                grant = grant,
+                email = email,
+                offerBiometric = offer.shouldOffer(email)
+            )
+        )
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: StagedSignIn) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: StagedSignIn) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

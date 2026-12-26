@@ -13,7 +13,8 @@ interface AppForegroundMonitor {
 }
 
 class ProcessForegroundMonitor @Inject constructor() : AppForegroundMonitor {
-    override val isForeground: Flow<Boolean> = ProcessLifecycleOwner.get().lifecycle.currentStateFlow
-        .map { it.isAtLeast(Lifecycle.State.STARTED) }
-        .distinctUntilChanged()
+    override val isForeground: Flow<Boolean> =
+        ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+            .map { it.isAtLeast(Lifecycle.State.STARTED) }
+            .distinctUntilChanged()
 }

@@ -128,6 +128,8 @@ All bodies are JSON. Errors are `{"error": {"code", "message"}}`, and a 429 carr
 | `GET /v1/me`, `PATCH /v1/me {displayName}` | Bearer | The account; a new display name is used for the next messages |
 | `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer | Where to push for this install (`fcm`, `hms`, `jpush`) |
 | `DELETE /v1/devices/:deviceId` | Bearer | |
+| `PUT /v1/rooms/:roomId/membership {roomName}` → `{room}` | Bearer | Joins the room, creating it if needed (as the socket's `join`); `roomName` must match the id (`400 invalid_room`). 30 joins and leaves a minute per user |
+| `DELETE /v1/rooms/:roomId/membership` → 204 | Bearer | Leaves the room. The app uses these two to finish a pending join or leave in the background, without a socket |
 | `GET /healthz`, `GET /readyz` | — | Liveness; readiness and modes |
 | `GET /ws` (upgrade) | Bearer header, or `?access_token=` | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
 
@@ -153,7 +155,9 @@ The client then retries, and each endpoint is built so the retry does no harm:
 | `POST /v1/auth/register` | With an `Idempotency-Key` (8-128 of `A-Z a-z 0-9 - _`), a retry of the same request answers 201 with the account the first attempt created, after checking the password. The same key with other data is 422 `idempotency_key_reused`; while the first attempt still runs, 409 `request_in_progress`. A failed attempt frees the key. Keys are kept 10 minutes (Redis, else memory) and never store tokens. Without a key a retry is 409 `email_taken`, as before |
 | `POST /v1/auth/login` (and register) | One session per device and account: signing in again replaces the device's previous session, so retries don't pile up sessions |
 | `create` (WebSocket) | Re-creating a room you created answers `created: true`; only someone else's room is `created: false` |
-| `logout`, `DELETE /v1/devices/:id`, `PUT /v1/devices/:id`, `PATCH /v1/me` | Already idempotent |
+| `join` / `leave` (WebSocket) | A hello that says v >= 4 is answered with `{"type":"welcome","v":4}`, which tells the app it may send a `reqId`. With a `reqId`, answered by `join_result` / `leave_result` once the membership is stored or removed; joining a room you're in, or leaving one you're not in, answers the same. Without a `reqId` they stay unanswered, as for older apps. The app keeps an unconfirmed join or leave as pending and retries it on every reconnect (or when the user taps Retry), and in the background over `/v1/rooms/:id/membership`; the next `hello` (which replaces the server's memberships) also settles one whose answer was lost |
+| Any WebSocket frame that fails on the server | Answered with `{"type":"error","code":"internal"}` carrying the frame's `reqId`, or the message `id` for a `send`, so the app fails the request (or marks the message for resend) at once instead of waiting for a timeout |
+| `logout`, `DELETE /v1/devices/:id`, `PUT /v1/devices/:id`, `PATCH /v1/me`, `PUT` / `DELETE /v1/rooms/:id/membership` | Already idempotent |
 
 Room seq numbers can have gaps: a seq taken by an attempt that lost a race, or that failed to store, is never reused.
 Clients sync with `seq > cursor`, so a gap is harmless.

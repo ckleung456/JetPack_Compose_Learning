@@ -29,6 +29,9 @@ import kotlinx.coroutines.launch
  * `onReceive` is final in [JPushMessageReceiver], so Hilt can't inject this class; it uses an entry point instead.
  */
 class AppJPushReceiver : JPushMessageReceiver() {
+    companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     @EntryPoint
     @InstallIn(SingletonComponent::class)
@@ -41,11 +44,15 @@ class AppJPushReceiver : JPushMessageReceiver() {
         EntryPointAccessors.fromApplication(context.applicationContext, Dependencies::class.java)
 
     override fun onRegister(context: Context, registrationId: String?) {
-        if (!registrationId.isNullOrBlank()) dependencies(context).tokens().onNewToken(PushType.JPUSH, registrationId)
+        if (!registrationId.isNullOrBlank()) dependencies(context).tokens()
+            .onNewToken(PushType.JPUSH, registrationId)
     }
 
     override fun onNotifyMessageArrived(context: Context, message: NotificationMessage) {
-        dispatch(context, JPushPayloads.toData(message.notificationExtras, notificationShown = true))
+        dispatch(
+            context,
+            JPushPayloads.toData(message.notificationExtras, notificationShown = true)
+        )
     }
 
     override fun onMessage(context: Context, message: CustomMessage) {
@@ -57,9 +64,5 @@ class AppJPushReceiver : JPushMessageReceiver() {
         if (data.isEmpty()) return
         val dispatcher = dependencies(context).dispatcher()
         scope.launch { dispatcher.dispatch(data) }
-    }
-
-    private companion object {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

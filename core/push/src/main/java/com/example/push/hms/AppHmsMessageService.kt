@@ -12,8 +12,10 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class AppHmsMessageService : HmsMessageService() {
 
-    @Inject lateinit var dispatcher: PushMessageDispatcher
-    @Inject lateinit var tokens: PushTokenRepository
+    @Inject
+    lateinit var dispatcher: PushMessageDispatcher
+    @Inject
+    lateinit var tokens: PushTokenRepository
 
     override fun onNewToken(token: String?) {
         if (!token.isNullOrBlank()) tokens.onNewToken(PushType.HMS, token)

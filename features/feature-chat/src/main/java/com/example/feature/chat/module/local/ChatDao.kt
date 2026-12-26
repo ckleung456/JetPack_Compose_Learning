@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.local.ChatMessageEntity
 import com.example.feature.chat.model.local.ChatRoomEntity
 import com.example.feature.chat.model.local.ChatRoomWithUnread
@@ -44,6 +45,10 @@ interface ChatDao {
 
     @Query("SELECT * FROM chat_rooms")
     suspend fun getRooms(): List<ChatRoomEntity>
+
+    /** A join or leave is waiting for the server ([pending]), or the server has confirmed it (null). */
+    @Query("UPDATE chat_rooms SET pending = :pending WHERE roomId = :roomId")
+    suspend fun setPending(roomId: String, pending: RoomPending?)
 
     /**
      * The newest [limit] messages, newest first, for a bottom-anchored (reversed) list. Messages still on their way (no seq yet) are newest; the

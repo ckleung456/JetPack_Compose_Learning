@@ -16,14 +16,24 @@ import javax.inject.Singleton
  */
 @Singleton
 class TokenAuthenticator @Inject constructor(
-    private val sessions: SessionManager,
+    private val sessionManager: SessionManager,
 ) : Authenticator {
+    companion object {
+        private const val BEARER = "Bearer "
+    }
+
     override fun authenticate(route: Route?, response: Response): Request? {
         if (response.priorResponseCount() >= 1) return null // already retried once
-        val failed = response.request.header(AuthHeaderInterceptor.HEADER)?.removePrefix("Bearer ")
-        val result = runBlocking { sessions.refresh(failed) }
+        val failed = response.request.header(AuthHeaderInterceptor.HEADER)?.removePrefix(BEARER)
+        val result = runBlocking {
+            sessionManager.refresh(failed)
+        }
         val token = (result as? Result.Success)?.data ?: return null
-        return response.request.newBuilder().header(AuthHeaderInterceptor.HEADER, "Bearer $token").build()
+
+        return response.request
+            .newBuilder()
+            .header(AuthHeaderInterceptor.HEADER, BEARER + token)
+            .build()
     }
 
     private fun Response.priorResponseCount(): Int {

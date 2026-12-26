@@ -74,6 +74,9 @@ dependencies {
     implementation(project(":feature-settings-api"))
 
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
+    // Runs Hilt-injected workers (chat's background retries); see MyApplication.workManagerConfiguration.
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.hilt.work)
     implementation(libs.androidx.lifecycle.runtime.compose)
 
     implementation(libs.androidx.core.ktx)

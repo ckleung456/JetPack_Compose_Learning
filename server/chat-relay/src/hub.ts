@@ -1,6 +1,6 @@
 import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
 import { MemoryMembers, type MemberCache } from "./members/index.js";
-import { LIMITS, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
+import { LIMITS, PROTOCOL_VERSION, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
 import { SILENT_PUSH_PROVIDERS, type PushSender } from "./push.js";
 import { LIMITS_RATE, type RateLimiter } from "./ratelimit/index.js";
 import type { SeqService } from "./seq/index.js";
@@ -49,6 +49,7 @@ const FLOOD_MAX_FRAMES = 100;
 const SEQ_ATTEMPTS = 3;
 /** First protocol version that understands sync_done, history, focus and room_hint. */
 const V3 = 3;
+const V4 = 4;
 
 /**
  * The chat logic. A user's devices are "online" while connected. Each message goes over the socket to members'
@@ -116,6 +117,27 @@ export class Hub {
     }
   }
 
+  /**
+   * Makes [userId] a member of the room, creating it if needed; returns the room as stored. Joining a room one is in
+   * changes nothing. Used by the socket's `join` and by `PUT /v1/rooms/:roomId/membership`.
+   */
+  async joinRoom(userId: string, room: { roomId: string; roomName: string }): Promise<{ roomId: string; roomName: string }> {
+    const now = this.now();
+    await this.store.ensureRoom({ roomId: room.roomId, roomName: cleanRoomName(room.roomName) }, now, userId);
+    await this.store.addMember(userId, room.roomId, now);
+    await this.members.added(userId, [room.roomId]);
+    return (await this.store.getRoom(room.roomId))!;
+  }
+
+  /**
+   * Ends [userId]'s membership of the room; leaving a room one isn't in changes nothing. Used by the socket's
+   * `leave` and by `DELETE /v1/rooms/:roomId/membership`.
+   */
+  async leaveRoom(userId: string, roomId: string): Promise<void> {
+    await this.store.removeMember(userId, roomId);
+    await this.members.removed(userId, [roomId]);
+  }
+
   /** Resolves once the pushes queued so far are sent (shutdown, tests). */
   flushPushes(): Promise<void> {
     return this.pushes.drain();
@@ -139,7 +161,15 @@ export class Hub {
       conn.send({ type: "error", code: "hello_first", ...("reqId" in frame ? { reqId: frame.reqId } : {}) });
       return;
     }
-    await this.handle(conn, frame);
+    try {
+      await this.handle(conn, frame);
+    } catch (e) {
+      // Tell the app, so a request fails now instead of timing out and a message can be offered for resend.
+      const reqId = "reqId" in frame && typeof frame.reqId === "string" ? frame.reqId : undefined;
+      const id = frame.type === "send" ? frame.id : undefined;
+      conn.send({ type: "error", code: "internal", ...(reqId ? { reqId } : {}), ...(id ? { id } : {}) });
+      throw e;
+    }
   }
 
   private goOnline(conn: Connection, userId: string) {
@@ -166,16 +196,19 @@ export class Hub {
         const change = await this.store.setMemberships(conn.userId!, frame.rooms, now);
         await this.members.added(conn.userId!, change.added);
         await this.members.removed(conn.userId!, change.removed);
+        // Tells a v4 app it may wait for answers to join and leave. Older apps get nothing new.
+        if (conn.v >= V4) conn.send({ type: "welcome", v: PROTOCOL_VERSION });
         return;
       }
-      case "join":
-        await this.store.ensureRoom({ roomId: frame.roomId, roomName: cleanRoomName(frame.roomName) }, now, conn.userId);
-        await this.store.addMember(conn.userId!, frame.roomId, now);
-        await this.members.added(conn.userId!, [frame.roomId]);
+      case "join": {
+        const room = await this.joinRoom(conn.userId!, { roomId: frame.roomId, roomName: frame.roomName });
+        // Joining again is harmless, so a retry whose first reply was lost gets the same answer.
+        if (frame.reqId) conn.send({ type: "join_result", reqId: frame.reqId, room });
         return;
+      }
       case "leave":
-        await this.store.removeMember(conn.userId!, frame.roomId);
-        await this.members.removed(conn.userId!, [frame.roomId]);
+        await this.leaveRoom(conn.userId!, frame.roomId);
+        if (frame.reqId) conn.send({ type: "leave_result", reqId: frame.reqId, roomId: frame.roomId });
         return;
       case "focus":
         conn.focusedRoom = frame.roomId;

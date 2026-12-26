@@ -98,6 +98,25 @@ class MyAppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate5To6_keepsRoomsAsConfirmedMemberships() {
+        helper.createDatabase(DB, 5).use { db ->
+            db.execSQL(
+                "INSERT INTO chat_rooms (roomId, roomName, joinedAt, lastReadAt, syncedSeq) VALUES ('hiking', 'Hiking', 1, 0, 8)"
+            )
+        }
+
+        // Validates the migrated schema against the exported 6.json.
+        val db = helper.runMigrationsAndValidate(DB, 6, true, MyAppDatabase.MIGRATION_5_6)
+
+        db.query("SELECT roomId, syncedSeq, pending FROM chat_rooms").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("hiking", cursor.getString(0))
+            assertEquals(8L, cursor.getLong(1))
+            assertEquals(true, cursor.isNull(2))
+        }
+    }
+
     private companion object {
         const val DB = "migration-test"
     }

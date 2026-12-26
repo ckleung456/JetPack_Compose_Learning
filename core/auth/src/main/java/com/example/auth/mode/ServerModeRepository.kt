@@ -29,14 +29,21 @@ interface ServerModeRepository : AppModeProvider {
 @Singleton
 class ServerModeRepositoryImpl @Inject constructor(
     private val dataStore: DataStore<Preferences>,
-    // A Provider: hooks depend on classes that may depend on this one.
-    private val hooks: Provider<Set<@JvmSuppressWildcards ModeChangeHook>>,
+    private val hooks: Provider<Set<@JvmSuppressWildcards ModeChangeHook>>, // A Provider: hooks depend on classes that may depend on this one.
 ) : ServerModeRepository {
+    companion object {
+        private const val TAG = "ServerModeRepository"
+        private val KEY = stringPreferencesKey("app.serverMode")
+    }
+
     private val mutex = Mutex()
 
     override val mode: Flow<AppMode> = dataStore.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { prefs -> prefs[KEY]?.let { name -> AppMode.entries.firstOrNull { it.name == name } } ?: AppMode.UNSET }
+        .map { prefs ->
+            prefs[KEY]?.let { name -> AppMode.entries.firstOrNull { it.name == name } }
+                ?: AppMode.UNSET
+        }
         .distinctUntilChanged()
 
     override suspend fun current(): AppMode = mode.first()
@@ -53,10 +60,5 @@ class ServerModeRepositoryImpl @Inject constructor(
                 Log.w(TAG, "Mode change cleanup failed", e)
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "ServerModeRepository"
-        val KEY = stringPreferencesKey("app.serverMode")
     }
 }

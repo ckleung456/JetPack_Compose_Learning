@@ -18,5 +18,6 @@ class SignOutUseCase @Inject constructor(
         emit(account.signOut(everywhere = input).getOrThrow())
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(Unit)
+    override suspend fun onSucceedDataHandling(intermediate: Unit) =
+        UseCaseOutputWithStatus.Success(Unit)
 }

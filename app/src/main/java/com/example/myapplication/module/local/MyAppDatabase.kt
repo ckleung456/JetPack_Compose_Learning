@@ -16,7 +16,7 @@ import com.example.feature.doordash.module.domain.RestaurantLikedDb
         ChatRoomEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class MyAppDatabase : RoomDatabase() {
@@ -75,6 +75,16 @@ abstract class MyAppDatabase : RoomDatabase() {
                     "UPDATE `chat_rooms` SET `syncedSeq` = " +
                         "(SELECT MAX(`seq`) FROM `chat_messages` WHERE `chat_messages`.`roomId` = `chat_rooms`.`roomId`)"
                 )
+            }
+        }
+
+        /**
+         * Joins and leaves wait for the server's answer: a room whose join or leave the server hasn't confirmed keeps
+         * `pending` (JOIN or LEAVE) until the user retries. Rooms stored so far are confirmed memberships (null).
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_rooms` ADD COLUMN `pending` TEXT")
             }
         }
     }

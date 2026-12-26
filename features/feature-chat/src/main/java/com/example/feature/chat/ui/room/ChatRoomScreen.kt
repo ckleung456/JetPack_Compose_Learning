@@ -73,7 +73,13 @@ fun ChatRoomRoot(
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             ChatRoomEvent.NavigateBack -> onBack()
-            is ChatRoomEvent.ShowMessage -> scope.launch { snackbarHostState.showSnackbar(event.message.asString(context)) }
+            is ChatRoomEvent.ShowMessage -> scope.launch {
+                snackbarHostState.showSnackbar(
+                    event.message.asString(
+                        context
+                    )
+                )
+            }
         }
     }
     LifecycleResumeEffect(viewModel) {
@@ -81,7 +87,12 @@ fun ChatRoomRoot(
         onPauseOrDispose { viewModel.onAction(ChatRoomAction.OnVisibilityChange(false)) }
     }
 
-    ChatRoomScreen(state = state, onAction = viewModel::onAction, modifier = modifier, snackbarHostState = snackbarHostState)
+    ChatRoomScreen(
+        state = state,
+        onAction = viewModel::onAction,
+        modifier = modifier,
+        snackbarHostState = snackbarHostState
+    )
 }
 
 @Composable
@@ -93,10 +104,19 @@ fun ChatRoomScreen(
 ) {
     Scaffold(
         modifier = modifier,
-        topBar = { AppTopBar(title = state.roomName, onBackClick = { onAction(ChatRoomAction.OnBackClick) }) },
+        topBar = {
+            AppTopBar(
+                title = state.roomName,
+                onBackClick = { onAction(ChatRoomAction.OnBackClick) })
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+        ) {
             if (!state.isOnline) OfflineBanner()
             MessageList(messages = state, onAction = onAction, modifier = Modifier.weight(1f))
             InputRow(state = state, onAction = onAction)
@@ -105,7 +125,11 @@ fun ChatRoomScreen(
 }
 
 @Composable
-private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> Unit, modifier: Modifier = Modifier) {
+private fun MessageList(
+    messages: ChatRoomState,
+    onAction: (ChatRoomAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val listState = rememberLazyListState()
     val newest = messages.messages.firstOrNull()?.id
     // Reversed list: index 0 is the newest message at the bottom. Follow new messages when already at the bottom
@@ -119,7 +143,8 @@ private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> U
     val messageCount by rememberUpdatedState(messages.messages.size)
     val atOldest by remember {
         derivedStateOf {
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                ?: return@derivedStateOf false
             last >= messageCount - 1
         }
     }
@@ -129,17 +154,25 @@ private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> U
     LazyColumn(
         state = listState,
         reverseLayout = true,
-        modifier = modifier.fillMaxWidth().testTag(ChatTestTags.MESSAGES),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.MESSAGES),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
     ) {
         items(items = messages.messages, key = { it.id }) { message ->
-            MessageItem(message = message, onResend = { onAction(ChatRoomAction.OnResend(message.id)) })
+            MessageItem(
+                message = message,
+                onResend = { onAction(ChatRoomAction.OnResend(message.id)) })
         }
         if (messages.loadingOlder) {
             item(key = ChatTestTags.LOADING_OLDER) {
                 CircularProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().wrapContentWidth().padding(8.dp).size(24.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentWidth()
+                        .padding(8.dp)
+                        .size(24.dp)
                         .testTag(ChatTestTags.LOADING_OLDER),
                     strokeWidth = 2.dp,
                 )
@@ -150,7 +183,10 @@ private fun MessageList(messages: ChatRoomState, onAction: (ChatRoomAction) -> U
 
 @Composable
 private fun MessageItem(message: ChatMessageUi, onResend: () -> Unit) {
-    Column(horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+    Column(
+        horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+        modifier = Modifier.fillMaxWidth()
+    ) {
         ChatBubble(
             text = message.text,
             isMine = message.isMine,
@@ -170,7 +206,10 @@ private fun MessageItem(message: ChatMessageUi, onResend: () -> Unit) {
             leading = when (message.status) {
                 MessageStatus.FAILED -> {
                     {
-                        IconButton(onClick = onResend, modifier = Modifier.testTag(ChatTestTags.resend(message.id))) {
+                        IconButton(
+                            onClick = onResend,
+                            modifier = Modifier.testTag(ChatTestTags.resend(message.id))
+                        ) {
                             Icon(
                                 Icons.Filled.Refresh,
                                 contentDescription = stringResource(R.string.chat_resend),
@@ -179,9 +218,18 @@ private fun MessageItem(message: ChatMessageUi, onResend: () -> Unit) {
                         }
                     }
                 }
+
                 MessageStatus.SENDING -> {
-                    { CircularProgressIndicator(modifier = Modifier.padding(8.dp).size(14.dp), strokeWidth = 2.dp) }
+                    {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
                 }
+
                 MessageStatus.SENT -> null
             },
         )
@@ -198,7 +246,9 @@ private fun MessageItem(message: ChatMessageUi, onResend: () -> Unit) {
 @Composable
 private fun InputRow(state: ChatRoomState, onAction: (ChatRoomAction) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
@@ -209,14 +259,19 @@ private fun InputRow(state: ChatRoomState, onAction: (ChatRoomAction) -> Unit) {
             shape = RoundedCornerShape(24.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onAction(ChatRoomAction.OnSend) }),
-            modifier = Modifier.weight(1f).testTag(ChatTestTags.INPUT),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(ChatTestTags.INPUT),
         )
         IconButton(
             onClick = { onAction(ChatRoomAction.OnSend) },
             enabled = state.canSend,
             modifier = Modifier.testTag(ChatTestTags.SEND),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.chat_send))
+            Icon(
+                Icons.AutoMirrored.Filled.Send,
+                contentDescription = stringResource(R.string.chat_send)
+            )
         }
     }
 }
@@ -230,9 +285,33 @@ private fun ChatRoomScreenPreview() {
                 roomName = "Hiking",
                 isOnline = true,
                 messages = persistentListOf(
-                    ChatMessageUi("3", "Did that send?", "Me", true, MessageStatus.FAILED, "10:44", false),
-                    ChatMessageUi("2", "Count me in", "Me", true, MessageStatus.SENT, "10:43", false),
-                    ChatMessageUi("1", "Trail at 9 on Saturday?", "Alex", false, MessageStatus.SENT, "10:42", true),
+                    ChatMessageUi(
+                        "3",
+                        "Did that send?",
+                        "Me",
+                        true,
+                        MessageStatus.FAILED,
+                        "10:44",
+                        false
+                    ),
+                    ChatMessageUi(
+                        "2",
+                        "Count me in",
+                        "Me",
+                        true,
+                        MessageStatus.SENT,
+                        "10:43",
+                        false
+                    ),
+                    ChatMessageUi(
+                        "1",
+                        "Trail at 9 on Saturday?",
+                        "Alex",
+                        false,
+                        MessageStatus.SENT,
+                        "10:42",
+                        true
+                    ),
                 ),
             ),
             onAction = {},

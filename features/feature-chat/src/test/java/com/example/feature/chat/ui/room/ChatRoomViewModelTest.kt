@@ -6,7 +6,10 @@ import com.example.feature.chat.FakeChatNotifier
 import com.example.feature.chat.FakeChatRepository
 import com.example.feature.chat.MainDispatcherRule
 import com.example.feature.chat.message
+import com.example.domain.Result
+import com.example.feature.chat.model.domain.ChatError
 import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.toUiText
 import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
 import com.example.feature.chat.model.domain.chatroom.ChatRoomEvent
 import com.example.feature.chat.room
@@ -89,6 +92,17 @@ class ChatRoomViewModelTest {
         vm.onAction(ChatRoomAction.OnResend("m1"))
 
         assertEquals(listOf("m1"), repository.resent)
+    }
+
+    @Test
+    fun `a resend that can't go out says why`() = runTest {
+        repository.resendResult = Result.Error(ChatError.NotConnected)
+        val vm = viewModel()
+
+        vm.events.test {
+            vm.onAction(ChatRoomAction.OnResend("m1"))
+            assertEquals(ChatRoomEvent.ShowMessage(ChatError.NotConnected.toUiText()), awaitItem())
+        }
     }
 
     @Test

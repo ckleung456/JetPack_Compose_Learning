@@ -14,5 +14,6 @@ import javax.inject.Inject
 class PushProviderSelector @Inject constructor(
     private val providers: Set<@JvmSuppressWildcards PushProvider>,
 ) {
-    fun select(): PushProvider? = providers.sortedBy { it.priority }.firstOrNull { it.isAvailable() }
+    fun select(): PushProvider? =
+        providers.sortedBy { it.priority }.firstOrNull { it.isAvailable() }
 }

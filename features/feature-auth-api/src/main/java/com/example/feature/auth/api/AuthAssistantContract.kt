@@ -8,7 +8,8 @@ enum class ServerModeChoice(val argValue: String) {
     SERVER("server"), LOCAL("local");
 
     companion object {
-        fun fromArg(value: String?): ServerModeChoice? = entries.firstOrNull { it.argValue == value }
+        fun fromArg(value: String?): ServerModeChoice? =
+            entries.firstOrNull { it.argValue == value }
     }
 }
 
@@ -36,7 +37,9 @@ sealed interface AuthRequest {
         /** The request a validated command stands for; `null` if it is not an auth call or a value is missing. */
         fun from(command: AssistantCommand): AuthRequest? = when (command.functionId) {
             AuthAssistantContract.SET_SERVER_MODE ->
-                ServerModeChoice.fromArg(command.arg(AuthAssistantContract.PARAM_MODE))?.let { SetServerMode(it) }
+                ServerModeChoice.fromArg(command.arg(AuthAssistantContract.PARAM_MODE))
+                    ?.let { SetServerMode(it) }
+
             else -> null
         }
     }

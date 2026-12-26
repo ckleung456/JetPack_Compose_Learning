@@ -11,8 +11,28 @@ object CommonParams {
      */
     val liked = ParamType.Choice(
         linkedMapOf(
-            LIKED_FALSE to setOf("unlike", "unfavorite", "unfavourite", "remove", "dislike", "unheart", "unsave", "false", "no"),
-            LIKED_TRUE to setOf("like", "favorite", "favourite", "love", "heart", "save", "star", "true", "yes"),
+            LIKED_FALSE to setOf(
+                "unlike",
+                "unfavorite",
+                "unfavourite",
+                "remove",
+                "dislike",
+                "unheart",
+                "unsave",
+                "false",
+                "no"
+            ),
+            LIKED_TRUE to setOf(
+                "like",
+                "favorite",
+                "favourite",
+                "love",
+                "heart",
+                "save",
+                "star",
+                "true",
+                "yes"
+            ),
         )
     )
 }

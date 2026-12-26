@@ -13,7 +13,9 @@ class SignOutAccountUseCase @Inject constructor(
     private val account: AccountActions,
 ) : FlowUseCase<Boolean, Unit, Unit>() {
 
-    override suspend fun flowWork(input: Boolean): Flow<Unit> = flow { emit(account.signOut(everywhere = input).getOrThrow()) }
+    override suspend fun flowWork(input: Boolean): Flow<Unit> =
+        flow { emit(account.signOut(everywhere = input).getOrThrow()) }
 
-    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Unit) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

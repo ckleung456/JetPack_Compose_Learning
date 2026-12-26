@@ -83,6 +83,7 @@ fun ChatRoomsDialogHost(
             message = stringResource(R.string.chat_delete_message),
             confirmLabel = stringResource(R.string.chat_delete),
             isDestructive = true,
+            isBusy = dialog.isSubmitting,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )
@@ -125,14 +126,23 @@ private fun InputDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = canConfirm, modifier = Modifier.testTag(
-                ChatTestTags.DIALOG_CONFIRM)) {
-                if (isBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            TextButton(
+                onClick = onConfirm, enabled = canConfirm, modifier = Modifier.testTag(
+                    ChatTestTags.DIALOG_CONFIRM
+                )
+            ) {
+                if (isBusy) CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp
+                )
                 else Text(confirmLabel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag(ChatTestTags.DIALOG_DISMISS)) { Text(dismissLabel) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag(ChatTestTags.DIALOG_DISMISS)
+            ) { Text(dismissLabel) }
         },
     )
 }
@@ -152,8 +162,11 @@ private fun ConfirmDialog(
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = !isBusy, modifier = Modifier.testTag(
-                ChatTestTags.DIALOG_CONFIRM)) {
+            TextButton(
+                onClick = onConfirm, enabled = !isBusy, modifier = Modifier.testTag(
+                    ChatTestTags.DIALOG_CONFIRM
+                )
+            ) {
                 if (isBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
@@ -165,8 +178,11 @@ private fun ConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isBusy, modifier = Modifier.testTag(
-                ChatTestTags.DIALOG_DISMISS)) {
+            TextButton(
+                onClick = onDismiss, enabled = !isBusy, modifier = Modifier.testTag(
+                    ChatTestTags.DIALOG_DISMISS
+                )
+            ) {
                 Text(stringResource(R.string.chat_cancel))
             }
         },

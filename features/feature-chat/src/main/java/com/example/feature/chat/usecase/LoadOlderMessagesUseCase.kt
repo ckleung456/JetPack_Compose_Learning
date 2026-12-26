@@ -1,6 +1,7 @@
 package com.example.feature.chat.usecase
 
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.chat.model.local.getOrThrow
 import com.example.feature.chat.module.domain.ChatRepository
 import com.example.shared.lib.FlowUseCase
 import dagger.hilt.android.scopes.ViewModelScoped
@@ -21,5 +22,6 @@ class LoadOlderMessagesUseCase @Inject constructor(
         emit(repository.loadOlder(input).getOrThrow())
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Boolean) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Boolean) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

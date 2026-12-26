@@ -33,6 +33,19 @@ class ObserveRoomsUseCaseTest {
     }
 
     @Test
+    fun `marks rooms with a join or leave on its way, and clears it once done`() = runTest {
+        repository.rooms.value = listOf(room("hiking"), room("books"))
+
+        useCase(Unit).test {
+            skipItems(2) // progress, first list
+            repository.updatingRooms.value = setOf("hiking")
+            assertEquals(listOf(true, false), (awaitItem() as Success).result.map { it.isUpdating })
+            repository.updatingRooms.value = emptySet()
+            assertEquals(listOf(false, false), (awaitItem() as Success).result.map { it.isUpdating })
+        }
+    }
+
+    @Test
     fun `emits again when a room changes, keeping the repository's order`() = runTest {
         repository.rooms.value = listOf(room("hiking"))
 

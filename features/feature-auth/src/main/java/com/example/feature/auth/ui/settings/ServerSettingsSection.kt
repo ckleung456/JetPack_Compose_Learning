@@ -47,7 +47,11 @@ class ServerSettingsSection @Inject constructor() : SettingsSection {
 }
 
 @Composable
-fun ServerSettingsContent(state: ServerSettingsState, onAction: (ServerSettingsAction) -> Unit, modifier: Modifier = Modifier) {
+fun ServerSettingsContent(
+    state: ServerSettingsState,
+    onAction: (ServerSettingsAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val settings = state.settings ?: return
     Column(modifier = modifier) {
         if (state.isBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -86,7 +90,10 @@ fun ServerSettingsContent(state: ServerSettingsState, onAction: (ServerSettingsA
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
             )
-            Row(modifier = Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 TextButton(
                     onClick = { onAction(ServerSettingsAction.OnSignOutClick(everywhere = false)) },
                     enabled = !state.isBusy,
@@ -158,15 +165,26 @@ private fun SwitchRow(
     testTag: String,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled, modifier = Modifier.testTag(testTag))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }
 
@@ -176,7 +194,12 @@ private fun ServerSettingsPreview() {
     MaterialTheme {
         ServerSettingsContent(
             state = ServerSettingsState(
-                settings = ServerSettings(AppMode.SERVER, "http://10.0.2.2:8080/", "sam@example.com", BiometricSetting.ON),
+                settings = ServerSettings(
+                    AppMode.SERVER,
+                    "http://10.0.2.2:8080/",
+                    "sam@example.com",
+                    BiometricSetting.ON
+                ),
             ),
             onAction = {},
         )

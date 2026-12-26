@@ -18,7 +18,9 @@ class PrepareBiometricSignInUseCase @Inject constructor(
     private val store: BiometricCredentialStore,
 ) : FlowUseCase<Unit, BiometricChallenge, BiometricChallenge>() {
 
-    override suspend fun flowWork(input: Unit): Flow<BiometricChallenge> = flow { emit(store.prepareDecrypt().getOrThrow()) }
+    override suspend fun flowWork(input: Unit): Flow<BiometricChallenge> =
+        flow { emit(store.prepareDecrypt().getOrThrow()) }
 
-    override suspend fun onSucceedDataHandling(intermediate: BiometricChallenge) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: BiometricChallenge) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

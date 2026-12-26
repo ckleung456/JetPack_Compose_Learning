@@ -64,8 +64,8 @@ describe("fan-out", () => {
   };
   const fake = () => push as FakePush;
 
-  /** A v3 app: says which install it is. */
-  const connect = async (userId: string, deviceId: string | undefined = `${userId}-phone`, rooms = [hiking], v = 3) => {
+  /** A v3 app: says which install it is. [deviceId] null: an app before v3, which doesn't. */
+  const connect = async (userId: string, deviceId: string | null = `${userId}-phone`, rooms = [hiking], v = 3) => {
     const conn = new FakeConn();
     hub.attach(conn, userId, `sid-${userId}-${deviceId}`, userId.toUpperCase());
     await hub.receive(conn, JSON.stringify({ type: "hello", rooms, v, ...(deviceId ? { deviceId } : {}) }));
@@ -114,7 +114,8 @@ describe("fan-out", () => {
 
     it("sends no silent push when a connected socket doesn't say which device it is (pre-v3 app)", async () => {
       const alice = await connect("alice");
-      await connect("bob", undefined, [hiking], 2);
+      // null, not undefined: undefined would take the default device id, and the tablet rightly get a silent push.
+      await connect("bob", null, [hiking], 2);
       await device("bob", "tablet");
 
       await send(alice, "m1");
@@ -154,7 +155,7 @@ describe("fan-out", () => {
       const bob = await connect("bob");
       const carol = await connect("carol");
       await hub.receive(carol, JSON.stringify({ type: "focus", roomId: "hiking" }));
-      const dave = await connect("dave", undefined, [hiking], 2);
+      const dave = await connect("dave", null, [hiking], 2);
 
       await send(alice, "m1");
 
@@ -229,7 +230,7 @@ describe("fan-out", () => {
       expect(bob.of("msg")).toEqual([]);
       expect(bob.of("sync_done")).toEqual([{ type: "sync_done", roomId: "hiking", upToSeq: 3, truncated: false }]);
 
-      const old = await connect("carol", undefined, [hiking], 2);
+      const old = await connect("carol", null, [hiking], 2);
       await sync(old, 0);
       expect(old.of("msg")).toHaveLength(3);
       expect(old.of("sync_done")).toEqual([]);

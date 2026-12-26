@@ -3,6 +3,7 @@ package com.example.push
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,6 +17,10 @@ class PushTokenRepository @Inject constructor() {
     val token: StateFlow<PushToken?> = _token.asStateFlow()
 
     fun onNewToken(type: PushType, token: String) {
-        if (token.isNotBlank()) _token.value = PushToken(type, token)
+        if (token.isNotBlank()) {
+            _token.update {
+                PushToken(type = type, token = token)
+            }
+        }
     }
 }

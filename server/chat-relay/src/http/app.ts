@@ -9,6 +9,7 @@ import { AppError, unauthorized } from "../util/errors.js";
 import { authRoutes } from "./routes/auth.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { meRoutes } from "./routes/me.js";
+import { roomRoutes } from "./routes/rooms.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -101,6 +102,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(authRoutes(deps, requireAuth), { prefix: "/v1/auth" });
   await app.register(meRoutes(deps, requireAuth), { prefix: "/v1/me" });
   await app.register(deviceRoutes(deps, requireAuth), { prefix: "/v1/devices" });
+  await app.register(roomRoutes(deps, requireAuth), { prefix: "/v1/rooms" });
   return app;
 }
 

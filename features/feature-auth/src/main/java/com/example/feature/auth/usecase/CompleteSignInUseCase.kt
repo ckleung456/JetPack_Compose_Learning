@@ -22,10 +22,11 @@ class CompleteSignInUseCase @Inject constructor(
 
     override suspend fun flowWork(input: CompleteSignInInput): Flow<AuthUser> = flow {
         input.enrollment?.let { store.save(it.challenge, input.staged.email, it.password) }
-        if (input.declined) store.setDeclined(true)
-        sessions.onSignedIn(input.staged.grant)
+        if (input.declined) store.setDeclined(declined = true)
+        sessions.onSignedIn(grant = input.staged.grant)
         emit(input.staged.grant.user)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: AuthUser) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: AuthUser) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

@@ -1,5 +1,6 @@
 package com.example.feature.chat.module.local
 
+import com.example.feature.chat.module.sync.PendingRoomsScheduler
 import com.example.auth.session.SignOutHook
 import com.example.feature.chat.module.network.ChatSocket
 import com.example.feature.chat.module.push.ChatNotifier
@@ -13,8 +14,11 @@ class ChatSignOutHook @Inject constructor(
     private val dao: ChatDao,
     private val socket: ChatSocket,
     private val notifier: ChatNotifier,
+    private val pendingRooms: PendingRoomsScheduler,
 ) : SignOutHook {
     override suspend fun onSignedOut() {
+        // Its rooms are about to go, and its calls would act for the account that just left.
+        pendingRooms.cancel()
         socket.disconnect()
         notifier.cancelAll()
         dao.clearAll()

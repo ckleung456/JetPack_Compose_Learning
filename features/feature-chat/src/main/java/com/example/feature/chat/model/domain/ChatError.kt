@@ -40,6 +40,12 @@ sealed interface ChatError : DataError {
         override val message: String? = null
     }
 
+    /** The room's join hasn't reached the server yet ([RoomPending.JOIN]): retry it before sending. */
+    data object NotJoined : ChatError {
+        override val kind = Kind.UNEXPECTED
+        override val message: String? = null
+    }
+
     /** The room isn't on this device: deleted, or a stale notification for a room left earlier. */
     data object RoomNotFound : ChatError {
         override val kind = Kind.UNEXPECTED

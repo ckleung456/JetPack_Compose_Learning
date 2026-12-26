@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** [NetworkMonitor] backed by [ConnectivityManager] callbacks; registers while collected, unregisters when cancelled. */
+/** [NetworkMonitor] backed by [ConnectivityManager] callbacks; registers while collected, unregisters when canceled. */
 @Singleton
 class ConnectivityNetworkMonitor @Inject constructor(
     @ApplicationContext private val context: Context,

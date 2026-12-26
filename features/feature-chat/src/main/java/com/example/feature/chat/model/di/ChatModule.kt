@@ -15,7 +15,12 @@ import com.example.feature.chat.module.local.ModeAwareChatProfileRepository
 import com.example.feature.chat.module.local.NotificationPermissionRepository
 import com.example.feature.chat.module.local.NotificationPermissionRepositoryImpl
 import com.example.feature.chat.module.network.AppForegroundMonitor
+import com.example.feature.chat.model.network.ChatMembershipApi
+import com.example.feature.chat.module.network.ChatMembershipRemote
+import com.example.feature.chat.module.network.ChatMembershipRemoteImpl
 import com.example.feature.chat.module.network.ChatSocket
+import com.example.feature.chat.module.sync.PendingRoomsScheduler
+import com.example.feature.chat.module.sync.WorkManagerPendingRoomsScheduler
 import com.example.feature.chat.module.network.OkHttpChatSocket
 import com.example.feature.chat.module.network.ProcessForegroundMonitor
 import com.example.feature.chat.module.push.AndroidChatNotifier
@@ -33,6 +38,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -69,6 +76,12 @@ abstract class ChatModule {
     abstract fun bindProfiles(impl: ModeAwareChatProfileRepository): ChatProfileRepository
 
     @Binds
+    abstract fun bindMembershipRemote(impl: ChatMembershipRemoteImpl): ChatMembershipRemote
+
+    @Binds
+    abstract fun bindPendingRoomsScheduler(impl: WorkManagerPendingRoomsScheduler): PendingRoomsScheduler
+
+    @Binds
     abstract fun bindNotificationPermission(impl: NotificationPermissionRepositoryImpl): NotificationPermissionRepository
 
     companion object {
@@ -83,6 +96,17 @@ abstract class ChatModule {
                 .build()
             return OkHttpChatSocket(client, BuildConfig.CHAT_RELAY_WS_URL)
         }
+
+        /** REST joins and leaves for the background retry, with the account's token (refreshed on a 401). */
+        @Provides
+        @Singleton
+        fun provideMembershipApi(@AuthenticatedClient client: OkHttpClient): ChatMembershipApi =
+            Retrofit.Builder()
+                .baseUrl(BuildConfig.AUTH_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" })
+                .client(client)
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+                .create(ChatMembershipApi::class.java)
 
         @Provides
         @Singleton

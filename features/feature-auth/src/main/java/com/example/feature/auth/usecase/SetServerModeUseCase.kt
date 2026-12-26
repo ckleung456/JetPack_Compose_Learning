@@ -47,9 +47,10 @@ class SetServerModeUseCase @Inject constructor(
                 val session = sessions.state.first { it !is SessionState.Loading }
                 if (session is SessionState.SignedIn) account.signOut(everywhere = false)
             }
+
             AppMode.UNSET -> Unit
         }
-        modes.setMode(input)
+        modes.setMode(mode = input)
         emit(input)
     }
 
@@ -59,7 +60,7 @@ class SetServerModeUseCase @Inject constructor(
      * the check throws; otherwise a later screen would show "checking" with its buttons disabled for good.
      */
     private suspend fun checkServer() {
-        checks.set(ServerCheck.CHECKING)
+        checks.set(check = ServerCheck.CHECKING)
         var outcome = ServerCheck.IDLE
         try {
             if (!health.isReachable()) {
@@ -67,9 +68,10 @@ class SetServerModeUseCase @Inject constructor(
                 throw ErrorExcept(ServerModeError.Unreachable(health.serverUrl))
             }
         } finally {
-            checks.set(outcome)
+            checks.set(check = outcome)
         }
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: AppMode) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: AppMode) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

@@ -4,6 +4,7 @@ import com.example.feature.auth.model.domain.ServerCheck
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -14,6 +15,8 @@ class ServerCheckTracker @Inject constructor() {
     val state: StateFlow<ServerCheck> = _state.asStateFlow()
 
     fun set(check: ServerCheck) {
-        _state.value = check
+        _state.update {
+            check
+        }
     }
 }

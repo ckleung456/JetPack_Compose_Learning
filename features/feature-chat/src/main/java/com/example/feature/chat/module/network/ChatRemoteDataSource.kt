@@ -24,6 +24,10 @@ class ChatRemoteDataSource @Inject constructor(
     private val socket: ChatSocket,
     private val protocol: ChatProtocol,
 ) {
+    companion object {
+        const val REQUEST_TIMEOUT_MS = 5_000L
+    }
+
     val connectionState: StateFlow<ConnectionState> get() = socket.state
 
     /** Every frame the server sends; frames this version doesn't know are skipped. */
@@ -45,7 +49,12 @@ class ChatRemoteDataSource @Inject constructor(
         return coroutineScope {
             // Subscribe before sending: frames has no replay, so a fast reply would otherwise be missed.
             val reply = async(start = CoroutineStart.UNDISPATCHED) {
-                frames.first { match(reqId, it) != null || (it is ServerFrame.Error && it.reqId == reqId) }
+                frames.first {
+                    match(
+                        reqId,
+                        it
+                    ) != null || (it is ServerFrame.Error && it.reqId == reqId)
+                }
             }
             if (!send(build(reqId))) {
                 reply.cancel()
@@ -57,13 +66,15 @@ class ChatRemoteDataSource @Inject constructor(
                     reply.cancel()
                     Result.Error(ChatError.Timeout)
                 }
-                is ServerFrame.Error -> Result.Error(ChatError.Rejected(frame.message ?: frame.code))
+
+                is ServerFrame.Error -> Result.Error(
+                    ChatError.Rejected(
+                        frame.message ?: frame.code
+                    )
+                )
+
                 else -> Result.Success(match(reqId, frame)!!)
             }
         }
-    }
-
-    companion object {
-        const val REQUEST_TIMEOUT_MS = 5_000L
     }
 }

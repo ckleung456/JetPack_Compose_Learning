@@ -18,6 +18,7 @@ fun ChatRoomEntity.toDomain(unreadCount: Int = 0) = ChatRoom(
     lastMessagePreview = lastMessagePreview,
     activityAt = lastMessageAt ?: joinedAt,
     unreadCount = unreadCount,
+    pending = pending,
 )
 
 fun ChatRoomEntity.toSummary() = RoomSummary(roomId = roomId, roomName = roomName)

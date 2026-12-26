@@ -27,13 +27,18 @@ class BiometricSignInUseCase @Inject constructor(
 ) : FlowUseCase<BiometricChallenge, AuthUser, AuthUser>() {
 
     override suspend fun flowWork(input: BiometricChallenge): Flow<AuthUser> = flow {
-        val credentials = store.read(input).getOrThrow()
-        val result = remote.login(credentials.email, credentials.password, deviceIds.deviceId())
+        val credentials = store.read(challenge = input).getOrThrow()
+        val result = remote.login(
+            email = credentials.email,
+            password = credentials.password,
+            deviceId = deviceIds.deviceId()
+        )
         if (result is Result.Error && result.error == AuthError.InvalidCredentials) store.clear()
         val grant = result.getOrThrow()
-        sessions.onSignedIn(grant)
+        sessions.onSignedIn(grant = grant)
         emit(grant.user)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: AuthUser) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: AuthUser) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

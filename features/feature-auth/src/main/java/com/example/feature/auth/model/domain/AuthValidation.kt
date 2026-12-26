@@ -16,11 +16,13 @@ object AuthValidation {
 
     fun isValidEmail(email: String) = email.length <= MAX_EMAIL_LENGTH && EMAIL.matches(email)
 
-    fun isValidPassword(password: String) = password.length in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH
+    fun isValidPassword(password: String) =
+        password.length in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH
 
     fun cleanDisplayName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
 
-    fun isValidDisplayName(name: String) = name.isNotEmpty() && name.length <= MAX_DISPLAY_NAME_LENGTH
+    fun isValidDisplayName(name: String) =
+        name.isNotEmpty() && name.length <= MAX_DISPLAY_NAME_LENGTH
 
     /** The first field that is invalid for registration, or null. */
     fun firstInvalid(email: String, password: String, displayName: String): AuthField? = when {

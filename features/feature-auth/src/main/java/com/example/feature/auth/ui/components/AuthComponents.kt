@@ -64,7 +64,10 @@ fun AuthFormScaffold(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
-            Column(modifier = Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.widthIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(text = title, style = MaterialTheme.typography.headlineMedium)
                 Text(
                     text = subtitle,
@@ -128,10 +131,16 @@ fun PasswordField(
         isError = error != null,
         supportingText = (error?.asString() ?: supportingText)?.let { text -> { Text(text) } },
         visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Done
+        ),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         trailingIcon = {
-            IconButton(onClick = onToggleVisibility, modifier = Modifier.testTag(AuthTestTags.PASSWORD_TOGGLE)) {
+            IconButton(
+                onClick = onToggleVisibility,
+                modifier = Modifier.testTag(AuthTestTags.PASSWORD_TOGGLE)
+            ) {
                 Icon(
                     imageVector = if (isVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                     contentDescription = stringResource(if (isVisible) R.string.auth_hide_password else R.string.auth_show_password),
@@ -159,7 +168,13 @@ fun FormError(error: UiText?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun SubmitButton(text: String, enabled: Boolean, isLoading: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SubmitButton(
+    text: String,
+    enabled: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -182,12 +197,18 @@ fun BiometricOfferDialog(onEnable: () -> Unit, onDecline: () -> Unit) {
         title = { Text(stringResource(R.string.auth_biometric_offer_title)) },
         text = { Text(stringResource(R.string.auth_biometric_offer_message)) },
         confirmButton = {
-            TextButton(onClick = onEnable, modifier = Modifier.testTag(AuthTestTags.BIOMETRIC_ENABLE)) {
+            TextButton(
+                onClick = onEnable,
+                modifier = Modifier.testTag(AuthTestTags.BIOMETRIC_ENABLE)
+            ) {
                 Text(stringResource(R.string.auth_biometric_offer_enable))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDecline, modifier = Modifier.testTag(AuthTestTags.BIOMETRIC_DECLINE)) {
+            TextButton(
+                onClick = onDecline,
+                modifier = Modifier.testTag(AuthTestTags.BIOMETRIC_DECLINE)
+            ) {
                 Text(stringResource(R.string.auth_biometric_offer_not_now))
             }
         },

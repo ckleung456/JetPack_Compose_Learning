@@ -10,12 +10,12 @@ package com.example.push
  * should store them without posting a second notification.
  */
 interface PushMessageHandler {
-    fun canHandle(data: Map<String, String>): Boolean
-
-    suspend fun handle(data: Map<String, String>)
-
     companion object {
         /** Set to "true" when the push channel has already shown a notification for this payload. */
         const val KEY_NOTIFICATION_SHOWN = "_notificationShown"
     }
+
+    fun canHandle(data: Map<String, String>): Boolean
+
+    suspend fun handle(data: Map<String, String>)
 }

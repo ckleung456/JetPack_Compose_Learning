@@ -8,6 +8,7 @@ enum class BiometricSetting {
     /** Not offered: no server, nobody signed in, or no usable biometric on this device. */
     UNAVAILABLE,
     OFF,
+
     /** Off now; offered at the next password sign in. */
     PENDING,
     ON,

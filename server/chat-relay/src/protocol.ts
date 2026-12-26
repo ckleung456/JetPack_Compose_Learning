@@ -14,8 +14,16 @@
  * - `history` / `history_result`, to load messages before a seq (the part a truncated sync left out);
  * - `focus`, the room the app has on screen, and `room_hint`, sent instead of `msg` in large rooms the app isn't
  *   showing: "room X has messages up to seq S", which the app fetches with a sync.
+ *
+ * Version 4 adds `welcome`: the answer to a hello that says v >= 4, carrying the server's version, so the app knows it
+ * may wait for answers to `join` and `leave` (an older server sends no welcome, and the app falls back to v3 behavior).
+ *
+ * Also compatible, for any version: `join` and `leave` may carry a `reqId`. The server then answers with `join_result`
+ * or `leave_result` once the change is stored, or with an `error` carrying that `reqId` if it failed, so the app knows
+ * the server has the change. Without a `reqId` they stay fire-and-forget, as before. Any frame that fails on the
+ * server is answered with an `internal` error carrying its `reqId` (and the message `id` for a `send`).
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Push channels a device can register: FCM (Google), HMS (Huawei), JPush (Xiaomi/OPPO/vivo/Honor/Meizu in China). */
 export const PUSH_PROVIDERS = ["fcm", "hms", "jpush"] as const;
@@ -30,8 +38,8 @@ export type SyncCursorDto = { roomId: string; sinceSeq: number } | { roomId: str
 
 export type ClientFrame =
   | { type: "hello"; userId?: string; name?: string; rooms: RoomDto[]; v?: number; deviceId?: string }
-  | { type: "join"; roomId: string; roomName: string }
-  | { type: "leave"; roomId: string }
+  | { type: "join"; roomId: string; roomName: string; reqId?: string }
+  | { type: "leave"; roomId: string; reqId?: string }
   | { type: "send"; id: string; roomId: string; roomName: string; senderName: string; text: string; sentAt: number }
   | { type: "search"; reqId: string; q: string }
   | { type: "create"; reqId: string; roomId: string; roomName: string }
@@ -59,6 +67,9 @@ export type ServerFrame =
   | { type: "ack"; id: string; sentAt: number; seq: number }
   | { type: "search_result"; reqId: string; rooms: RoomDto[] }
   | { type: "create_result"; reqId: string; created: boolean; room: RoomDto }
+  | { type: "welcome"; v: number }
+  | { type: "join_result"; reqId: string; room: RoomDto }
+  | { type: "leave_result"; reqId: string; roomId: string }
   | { type: "error"; reqId?: string; id?: string; code: string; message?: string; retryAfterMs?: number }
   | SyncDoneFrame
   | { type: "history_result"; reqId: string; roomId: string; messages: MsgFrame[]; hasMore: boolean }
@@ -99,6 +110,8 @@ export function cleanRoomName(name: string): string {
 
 const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 
+const isOptionalReqId = (v: unknown): boolean => v === undefined || v === null || isString(v, LIMITS.idLength);
+
 function isRoom(v: unknown): boolean {
   const r = v as RoomDto;
   return (
@@ -131,9 +144,9 @@ export function parseClientFrame(text: string): ClientFrame | null {
         ? f
         : null;
     case "join":
-      return isRoom(f) ? f : null;
+      return isRoom(f) && isOptionalReqId(f.reqId) ? f : null;
     case "leave":
-      return isString(f.roomId, LIMITS.roomNameLength) ? f : null;
+      return isString(f.roomId, LIMITS.roomNameLength) && isOptionalReqId(f.reqId) ? f : null;
     case "send":
       return isString(f.id, LIMITS.idLength) &&
         isRoom(f) &&
