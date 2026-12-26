@@ -48,12 +48,16 @@ fun LoginRoot(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val enrollText = biometricPromptText(BiometricPurpose.ENROLL)
     val signInText = biometricPromptText(BiometricPurpose.SIGN_IN)
-    val showPrompt = rememberBiometricPrompt { viewModel.onAction(LoginAction.OnBiometricResult(it)) }
+    val showPrompt =
+        rememberBiometricPrompt { viewModel.onAction(LoginAction.OnBiometricResult(it)) }
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             LoginEvent.NavigateToRegister -> onNavigateToRegister()
             is LoginEvent.ShowBiometricPrompt ->
-                showPrompt(event.cipher, if (event.purpose == BiometricPurpose.ENROLL) enrollText else signInText)
+                showPrompt(
+                    event.cipher,
+                    if (event.purpose == BiometricPurpose.ENROLL) enrollText else signInText
+                )
         }
     }
     LoginScreen(state = state, onAction = viewModel::onAction, modifier = modifier)
@@ -115,7 +119,10 @@ fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit, modifier: Mo
             enabled = !state.isSubmitting,
             modifier = Modifier.testTag(AuthTestTags.SWITCH),
         ) {
-            Text(stringResource(R.string.auth_no_account), style = MaterialTheme.typography.labelLarge)
+            Text(
+                stringResource(R.string.auth_no_account),
+                style = MaterialTheme.typography.labelLarge
+            )
         }
     }
     if (state.isBiometricOfferShown) {

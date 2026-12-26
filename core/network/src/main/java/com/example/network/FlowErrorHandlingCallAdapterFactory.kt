@@ -64,6 +64,7 @@ class FlowErrorHandlingCallAdapterFactory @Inject constructor() : CallAdapter.Fa
                                 )
                             } ?: RetrofitException.UnexpectedError(throwable)
                         )
+
                         is ConnectException,
                         is SocketTimeoutException,
                         is UnknownHostException -> {
@@ -74,9 +75,11 @@ class FlowErrorHandlingCallAdapterFactory @Inject constructor() : CallAdapter.Fa
                                 RetrofitException.NetworkError(ioException)
                             )
                         }
+
                         is IOException -> continuation.resumeWithException(
                             RetrofitException.NetworkError(throwable)
                         )
+
                         else -> continuation.resumeWithException(
                             RetrofitException.UnexpectedError(throwable)
                         )
@@ -99,7 +102,7 @@ class FlowErrorHandlingCallAdapterFactory @Inject constructor() : CallAdapter.Fa
 
         val responseType = getParameterUpperBound(0, returnType)
 
-        return when(getRawType(responseType)) {
+        return when (getRawType(responseType)) {
             Response::class.java -> if (responseType !is ParameterizedType) {
                 throw IllegalStateException(ERROR_FLOW_RESPONSE_TYPE)
             } else {
@@ -108,6 +111,7 @@ class FlowErrorHandlingCallAdapterFactory @Inject constructor() : CallAdapter.Fa
                     responseType = getParameterUpperBound(0, responseType)
                 )
             }
+
             else -> FlowBodyCallAdapter<Any>(
                 retrofit = retrofit,
                 responseType = responseType
@@ -115,7 +119,7 @@ class FlowErrorHandlingCallAdapterFactory @Inject constructor() : CallAdapter.Fa
         }
     }
 
-    private class FlowResponseCallAdapter<T> (
+    private class FlowResponseCallAdapter<T>(
         private val retrofit: Retrofit,
         private val responseType: Type
     ) : CallAdapter<T, Flow<Response<T>>> {

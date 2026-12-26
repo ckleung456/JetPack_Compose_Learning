@@ -10,7 +10,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Encrypts the stored session. An interface so tests can run on the JVM without the Android Keystore. */
+/** Encrypts the stored session. */
 interface SessionCipher {
     fun encrypt(plain: ByteArray): ByteArray
 
@@ -28,6 +28,13 @@ interface SessionCipher {
  */
 @Singleton
 class KeystoreSessionCipher @Inject constructor() : SessionCipher {
+    companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val ALIAS = "auth_session_key_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_BYTES = 12
+        private const val TAG_BITS = 128
+    }
 
     private val key: SecretKey by lazy { loadOrCreateKey() }
 
@@ -49,7 +56,10 @@ class KeystoreSessionCipher @Inject constructor() : SessionCipher {
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(
+                ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -59,13 +69,5 @@ class KeystoreSessionCipher @Inject constructor() : SessionCipher {
                 .build()
         )
         return generator.generateKey()
-    }
-
-    private companion object {
-        const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "auth_session_key_v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_BYTES = 12
-        const val TAG_BITS = 128
     }
 }

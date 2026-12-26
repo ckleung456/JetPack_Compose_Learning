@@ -23,5 +23,6 @@ class ObserveRoomUseCase @Inject constructor(
     override suspend fun flowWork(input: String): Flow<ChatRoom> =
         repository.observeRoom(input).map { it ?: throw ErrorExcept(ChatError.RoomNotFound) }
 
-    override suspend fun onSucceedDataHandling(intermediate: ChatRoom) = UseCaseOutputWithStatus.Success(intermediate.roomName)
+    override suspend fun onSucceedDataHandling(intermediate: ChatRoom) =
+        UseCaseOutputWithStatus.Success(intermediate.roomName)
 }

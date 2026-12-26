@@ -2,6 +2,7 @@ package com.example.feature.chat.ui.rooms
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -9,11 +10,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.feature.chat.model.domain.ChatRoomUi
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
 import com.example.feature.chat.model.domain.chats.ChatRoomsState
 import com.example.feature.chat.model.domain.tests.ChatTestTags
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +64,35 @@ class ChatRoomsScreenUiTest {
         )
         compose.onNodeWithTag(ChatTestTags.DIALOG_CONFIRM).performClick()
         assertTrue(ChatRoomsAction.OnDialogConfirm in actions)
+    }
+
+    @Test
+    fun `a pending room says so and offers retry`() {
+        val pending = hiking.copy(pending = RoomPending.JOIN)
+        show(ChatRoomsState(rooms = persistentListOf(pending), isLoaded = true, isOnline = true))
+
+        compose.onNodeWithTag(ChatTestTags.roomPending("hiking"), useUnmergedTree = true).assertTextEquals("Not joined yet")
+        compose.onNodeWithTag(ChatTestTags.roomRetry("hiking")).performClick()
+        assertTrue(ChatRoomsAction.OnRetryClick("hiking") in actions)
+    }
+
+    @Test
+    fun `a room with a request on its way shows progress and ignores taps`() {
+        val pending = hiking.copy(pending = RoomPending.LEAVE)
+        show(ChatRoomsState(rooms = persistentListOf(pending), isLoaded = true, busyRoomIds = persistentSetOf("hiking")))
+
+        compose.onNodeWithTag(ChatTestTags.roomBusy("hiking"), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(ChatTestTags.roomRetry("hiking")).assertDoesNotExist()
+        compose.onNodeWithTag(ChatTestTags.room("hiking")).performClick()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun `a room retried on reconnect shows progress instead of Retry`() {
+        show(ChatRoomsState(rooms = persistentListOf(hiking.copy(pending = RoomPending.JOIN, isUpdating = true)), isLoaded = true))
+
+        compose.onNodeWithTag(ChatTestTags.roomBusy("hiking"), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(ChatTestTags.roomRetry("hiking")).assertDoesNotExist()
     }
 
     @Test

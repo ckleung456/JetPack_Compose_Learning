@@ -46,7 +46,7 @@ class ChatDeepLinkTest {
 
     private fun <T> withDatabase(block: suspend (MyAppDatabase) -> T): T {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), MyAppDatabase::class.java, AppModule.DB_NAME)
-            .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4)
+            .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5, MyAppDatabase.MIGRATION_5_6)
             .build()
         return try {
             runBlocking { block(db) }

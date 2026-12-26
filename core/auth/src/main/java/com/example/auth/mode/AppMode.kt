@@ -2,10 +2,6 @@ package com.example.auth.mode
 
 import kotlinx.coroutines.flow.Flow
 
-/**
- * Whether the app runs against the relay server (accounts, sign in) or without it (the old local flow: no sign in,
- * chat with a random install id). Asked on first launch, changed from Settings or the assistant.
- */
 enum class AppMode {
     /** Not chosen yet: the app asks "Have you started the local server?". */
     UNSET,
@@ -17,7 +13,6 @@ enum class AppMode {
     SERVER,
 }
 
-/** Read-only view of the mode for features (chat picks its identity from it). */
 interface AppModeProvider {
     /** The saved mode; emits on every change. */
     val mode: Flow<AppMode>

@@ -224,6 +224,48 @@ describe("auth API (fallback mode)", () => {
     expect(meAgain.statusCode).toBe(200);
   });
 
+  describe("room membership over REST", () => {
+    const membership = (method: "PUT" | "DELETE", roomId: string, token?: string, payload?: object) =>
+      relay.app.inject({
+        method,
+        url: `/v1/rooms/${encodeURIComponent(roomId)}/membership`,
+        ...(payload ? { payload } : {}),
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+
+    it("joins and leaves, idempotently, creating the room on first join", async () => {
+      const { accessToken, user } = (await register()).json();
+
+      for (let i = 0; i < 2; i++) {
+        const put = await membership("PUT", "book club", accessToken, { roomName: "Book Club" });
+        expect(put.statusCode).toBe(200);
+        expect(put.json()).toEqual({ room: { roomId: "book club", roomName: "Book Club" } });
+      }
+      expect(await relay.stores.isMember(user.id, "book club")).toBe(true);
+
+      for (let i = 0; i < 2; i++) expect((await membership("DELETE", "book club", accessToken)).statusCode).toBe(204);
+      expect(await relay.stores.isMember(user.id, "book club")).toBe(false);
+    });
+
+    it("needs a signed-in user and a name that matches the id", async () => {
+      const { accessToken } = (await register()).json();
+      expect((await membership("PUT", "hiking", undefined, { roomName: "Hiking" })).statusCode).toBe(401);
+      expect((await membership("DELETE", "hiking")).statusCode).toBe(401);
+      const mismatch = await membership("PUT", "hiking", accessToken, { roomName: "Books" });
+      expect(mismatch.statusCode).toBe(400);
+      expect(mismatch.json().error.code).toBe("invalid_room");
+      expect((await membership("PUT", "hiking", accessToken, {})).statusCode).toBe(400);
+    });
+
+    it("rate-limits membership changes per user", async () => {
+      const { accessToken } = (await register()).json();
+      const codes: number[] = [];
+      for (let i = 0; i < 31; i++) codes.push((await membership("DELETE", "hiking", accessToken)).statusCode);
+      expect(codes.slice(0, 30).every((c) => c === 204)).toBe(true);
+      expect(codes[30]).toBe(429);
+    });
+  });
+
   it("registers and removes push devices", async () => {
     const { accessToken, user } = (await register()).json();
     const put = await relay.app.inject({

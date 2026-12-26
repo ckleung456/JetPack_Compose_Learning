@@ -46,15 +46,26 @@ class DeviceRegistrar @Inject constructor(
     @ApplicationContext private val context: Context,
     @AuthScope private val scope: CoroutineScope,
 ) {
+    companion object {
+        private const val TAG = "DeviceRegistrar"
+        private const val BASE_BACKOFF_MS = 2_000L
+        private const val MAX_BACKOFF_MS = 120_000L
+    }
+
     private val started = AtomicBoolean(false)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun start() {
         if (!started.compareAndSet(false, true)) return
         scope.launch {
-            val userId = sessions.state.map { (it as? SessionState.SignedIn)?.user?.id }.distinctUntilChanged()
+            val userId = sessions.state.map { (it as? SessionState.SignedIn)?.user?.id }
+                .distinctUntilChanged()
             // Without the server, chat registers the token on its socket instead.
-            combine(userId, modes.mode, pushTokens.token) { user, mode, token -> token.takeIf { user != null && mode == AppMode.SERVER } }
+            combine(
+                userId,
+                modes.mode,
+                pushTokens.token
+            ) { user, mode, token -> token.takeIf { user != null && mode == AppMode.SERVER } }
                 .distinctUntilChanged()
                 .collectLatest { token -> if (token != null) registerWithRetry(token) }
         }
@@ -63,7 +74,12 @@ class DeviceRegistrar @Inject constructor(
     private suspend fun registerWithRetry(token: PushToken) {
         var attempt = 0
         while (true) {
-            val result = account.registerDevice(deviceIds.deviceId(), token.type.toChannel(), token.token, appVersion())
+            val result = account.registerDevice(
+                deviceIds.deviceId(),
+                token.type.toChannel(),
+                token.token,
+                appVersion()
+            )
             if (result is Result.Success) return
             val error = (result as Result.Error).error
             // Only a lost connection is worth retrying; anything else (signed out, rejected) won't fix itself.
@@ -76,17 +92,16 @@ class DeviceRegistrar @Inject constructor(
     }
 
     private fun appVersion(): String =
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "unknown"
+        runCatching {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                0
+            ).versionName
+        }.getOrNull() ?: "unknown"
 
     private fun PushType.toChannel() = when (this) {
         PushType.FCM -> PushChannel.FCM
         PushType.HMS -> PushChannel.HMS
         PushType.JPUSH -> PushChannel.JPUSH
-    }
-
-    private companion object {
-        const val TAG = "DeviceRegistrar"
-        const val BASE_BACKOFF_MS = 2_000L
-        const val MAX_BACKOFF_MS = 120_000L
     }
 }

@@ -16,11 +16,15 @@ data class PushConfig(
     val firebaseProjectId: String,
     val firebaseSenderId: String,
     val hmsAppId: String,
-    /** The JPush AppKey. The SDK reads it from the manifest; it's here so the app knows whether JPush is set up. */
-    val jpushAppKey: String = "",
+    val jpushAppKey: String = "", // The JPush AppKey. The SDK reads it from the manifest; it's here so the app knows whether JPush is set up.
 ) {
     val isFcmConfigured: Boolean
-        get() = listOf(firebaseApplicationId, firebaseApiKey, firebaseProjectId, firebaseSenderId).none { it.isBlank() }
+        get() = listOf(
+            firebaseApplicationId,
+            firebaseApiKey,
+            firebaseProjectId,
+            firebaseSenderId
+        ).none { it.isBlank() }
 
     val isHmsConfigured: Boolean get() = hmsAppId.isNotBlank()
 

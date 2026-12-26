@@ -48,7 +48,10 @@ export function attachWebSocket(server: Server, deps: WsDeps): WebSocketServer {
   return wss;
 }
 
-type UpgradeAuth = (AuthContext & { displayName: string }) | null;
+/** Unsent bytes a socket may hold before it counts as a slow consumer. */
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+
+type UpgradeAuth =(AuthContext & { displayName: string }) | null;
 
 async function authenticate(req: IncomingMessage, url: URL, deps: WsDeps): Promise<UpgradeAuth> {
   const decision = await deps.limiter.hit(`ws:${deps.clientIp(req)}`, LIMITS_RATE.connectsPerMinute, 60_000);
@@ -70,7 +73,14 @@ function onConnection(ws: WebSocket, auth: UpgradeAuth, deps: WsDeps) {
   const { hub } = deps;
   const conn: Connection = {
     send: (frame) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+      if (ws.readyState !== ws.OPEN) return;
+      // A client that stopped reading (stalled network, frozen app) would otherwise grow this buffer without bound.
+      // Dropping it is safe: the app reconnects and its sync fetches whatever it missed.
+      if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+        ws.terminate();
+        return;
+      }
+      ws.send(JSON.stringify(frame));
     },
     close: (code, reason) => ws.close(code, reason),
   };

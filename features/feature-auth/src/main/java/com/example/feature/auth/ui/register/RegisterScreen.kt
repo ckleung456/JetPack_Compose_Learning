@@ -40,7 +40,8 @@ fun RegisterRoot(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val promptText = biometricPromptText(BiometricPurpose.ENROLL)
-    val showPrompt = rememberBiometricPrompt { viewModel.onAction(RegisterAction.OnBiometricResult(it)) }
+    val showPrompt =
+        rememberBiometricPrompt { viewModel.onAction(RegisterAction.OnBiometricResult(it)) }
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             RegisterEvent.NavigateBack -> onNavigateBack()
@@ -51,7 +52,11 @@ fun RegisterRoot(
 }
 
 @Composable
-fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit, modifier: Modifier = Modifier) {
+fun RegisterScreen(
+    state: RegisterState,
+    onAction: (RegisterAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
     AuthFormScaffold(
         title = stringResource(R.string.auth_register_title),
         subtitle = stringResource(R.string.auth_register_subtitle),
@@ -84,7 +89,10 @@ fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit, mod
             onToggleVisibility = { onAction(RegisterAction.OnTogglePasswordVisibility) },
             error = state.errors.password,
             onDone = { onAction(RegisterAction.OnSubmit) },
-            supportingText = stringResource(R.string.auth_password_hint, AuthValidation.MIN_PASSWORD_LENGTH),
+            supportingText = stringResource(
+                R.string.auth_password_hint,
+                AuthValidation.MIN_PASSWORD_LENGTH
+            ),
             enabled = !state.isSubmitting,
         )
         FormError(state.errors.form)
@@ -99,7 +107,10 @@ fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit, mod
             enabled = !state.isSubmitting,
             modifier = Modifier.testTag(AuthTestTags.SWITCH),
         ) {
-            Text(stringResource(R.string.auth_have_account), style = MaterialTheme.typography.labelLarge)
+            Text(
+                stringResource(R.string.auth_have_account),
+                style = MaterialTheme.typography.labelLarge
+            )
         }
     }
     if (state.isBiometricOfferShown) {

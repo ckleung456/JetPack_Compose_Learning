@@ -21,7 +21,6 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
-/** The interceptor and authenticator together, against a real HTTP server. */
 class TokenAuthenticatorTest {
 
     private val server = MockWebServer()

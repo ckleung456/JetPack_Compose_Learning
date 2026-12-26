@@ -24,6 +24,7 @@ class PushManager @Inject constructor(
     companion object {
         private const val TAG = "PushManager"
     }
+
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     val token: StateFlow<PushToken?> get() = tokens.token

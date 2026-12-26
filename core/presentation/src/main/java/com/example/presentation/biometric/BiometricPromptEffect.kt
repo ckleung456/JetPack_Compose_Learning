@@ -23,7 +23,8 @@ data class BiometricPromptText(val title: String, val subtitle: String?, val can
 @Composable
 fun rememberBiometricPrompt(onResult: (BiometricPromptResult) -> Unit): (Cipher, BiometricPromptText) -> Unit {
     val activity = LocalContext.current as? FragmentActivity
-    val callback = rememberUpdatedState(onResult).let { state -> { r: BiometricPromptResult -> state.value(r) } }
+    val callback =
+        rememberUpdatedState(onResult).let { state -> { r: BiometricPromptResult -> state.value(r) } }
     return { cipher, text ->
         if (activity == null) {
             callback(BiometricPromptResult.FAILED)
@@ -35,14 +36,16 @@ fun rememberBiometricPrompt(onResult: (BiometricPromptResult) -> Unit): (Cipher,
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
                         callback(BiometricPromptResult.SUCCEEDED)
 
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = callback(
-                        when (errorCode) {
-                            BiometricPrompt.ERROR_USER_CANCELED,
-                            BiometricPrompt.ERROR_NEGATIVE_BUTTON,
-                            BiometricPrompt.ERROR_CANCELED -> BiometricPromptResult.CANCELLED
-                            else -> BiometricPromptResult.FAILED
-                        }
-                    )
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) =
+                        callback(
+                            when (errorCode) {
+                                BiometricPrompt.ERROR_USER_CANCELED,
+                                BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                                BiometricPrompt.ERROR_CANCELED -> BiometricPromptResult.CANCELLED
+
+                                else -> BiometricPromptResult.FAILED
+                            }
+                        )
                     // A non-matching finger: the prompt stays open and lets the user try again.
                 },
             )

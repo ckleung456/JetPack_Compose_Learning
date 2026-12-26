@@ -9,24 +9,28 @@ import com.example.feature.chat.model.domain.chatroom.ChatRoomAction
 import com.example.feature.chat.model.domain.chatroom.ChatRoomEvent
 import com.example.feature.chat.model.domain.chatroom.ChatRoomState
 import com.example.feature.chat.model.domain.toChatUiText
+import com.example.feature.chat.module.domain.ChatRepository
+import com.example.feature.chat.usecase.FocusRoomUseCase
+import com.example.feature.chat.usecase.LoadOlderMessagesUseCase
 import com.example.feature.chat.usecase.MarkRoomReadUseCase
 import com.example.feature.chat.usecase.ObserveConnectionUseCase
 import com.example.feature.chat.usecase.ObserveMessagesUseCase
 import com.example.feature.chat.usecase.ObserveRoomUseCase
 import com.example.feature.chat.usecase.ResendMessageUseCase
 import com.example.feature.chat.usecase.SendMessageUseCase
-import com.example.feature.chat.usecase.awaitOutcome
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -44,6 +48,8 @@ class ChatRoomViewModel @AssistedInject constructor(
     private val sendMessageUseCase: SendMessageUseCase,
     private val resendMessageUseCase: ResendMessageUseCase,
     private val markRoomReadUseCase: MarkRoomReadUseCase,
+    private val focusRoomUseCase: FocusRoomUseCase,
+    private val loadOlderMessagesUseCase: LoadOlderMessagesUseCase,
 ) : ViewModel() {
 
     companion object {
@@ -71,6 +77,12 @@ class ChatRoomViewModel @AssistedInject constructor(
 
     private val isVisible = MutableStateFlow(false)
 
+    private val window = MutableStateFlow(ChatRepository.PAGE_SIZE)
+
+    private var shownWindow = 0
+
+    private var grewForOlder = false
+
     fun onAction(action: ChatRoomAction) {
         when (action) {
             ChatRoomAction.OnBackClick -> send(ChatRoomEvent.NavigateBack)
@@ -80,15 +92,79 @@ class ChatRoomViewModel @AssistedInject constructor(
             }
 
             ChatRoomAction.OnSend -> onSend()
-            // A failed resend leaves the message marked failed, with its resend button; nothing else to show.
-            is ChatRoomAction.OnResend -> viewModelScope.launch {
-                resendMessageUseCase(action.messageId).awaitOutcome()
+            is ChatRoomAction.OnResend -> onResend(action.messageId)
+
+            is ChatRoomAction.OnVisibilityChange -> {
+                isVisible.value = action.visible
+                viewModelScope.launch {
+                    // Nothing to show either way: the server gets the focus again on every connection.
+                    focusRoomUseCase(
+                        FocusRoomUseCase.Input(
+                            roomId,
+                            action.visible
+                        )
+                    ).collect { output ->
+                        when (output) {
+                            is UseCaseOutputWithStatus.Progress -> Unit
+                            is UseCaseOutputWithStatus.Success -> Unit
+                            is UseCaseOutputWithStatus.Failed -> Unit
+                        }
+                    }
+                }
             }
 
-            is ChatRoomAction.OnVisibilityChange -> isVisible.value = action.visible
+            ChatRoomAction.OnReachedOldest -> onReachedOldest()
         }
     }
 
+    private fun onReachedOldest() {
+        val current = _state.value
+        if (current.loadingOlder) return
+        // A full window: the device may have more, shown at once without asking the server.
+        if (current.messages.size >= window.value) {
+            grewForOlder = true
+            window.update { it + ChatRepository.PAGE_SIZE }
+        } else {
+            loadOlder()
+        }
+    }
+
+    private fun loadOlder() {
+        // Room for the server's page on top of what is shown, or it would push the shown oldest out again.
+        window.update { maxOf(it, _state.value.messages.size + ChatRepository.PAGE_SIZE) }
+        _state.update { it.copy(loadingOlder = true) }
+        viewModelScope.launch {
+            loadOlderMessagesUseCase(input = roomId).collect { output ->
+                if (output !is UseCaseOutputWithStatus.Progress) {
+                    _state.update { it.copy(loadingOlder = false) }
+                }
+            }
+        }
+    }
+
+    private fun onMessages(limit: Int, messages: ImmutableList<ChatMessageUi>) {
+        val shown = _state.value.messages
+        if (limit == shownWindow && messages.size >= limit) {
+            // New messages at the bottom pushed the oldest out of a full window: widen it instead of dropping them
+            // from the top of the list, and show the wider read.
+            val added =
+                shown.firstOrNull()?.let { newest -> messages.indexOfFirst { it.id == newest.id } }
+                    ?: -1
+            if (added > 0) {
+                window.update { it + added }
+                return
+            }
+        }
+        shownWindow = limit
+        _state.update { it.copy(messages = messages) }
+        if (grewForOlder) {
+            grewForOlder = false
+            // The device had exactly a window's worth. The list didn't grow, so the screen won't ask again: ask now.
+            if (messages.size <= shown.size) loadOlder()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observe() {
         viewModelScope.launch {
             observeRoomUseCase(roomId).collect { output ->
@@ -97,7 +173,7 @@ class ChatRoomViewModel @AssistedInject constructor(
                     is UseCaseOutputWithStatus.Success -> _state.update {
                         it.copy(roomName = output.result)
                     }
-                    // Not on this device any more (deleted, or a stale notification): say so and leave.
+
                     is UseCaseOutputWithStatus.Failed -> {
                         send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
                         send(ChatRoomEvent.NavigateBack)
@@ -106,27 +182,42 @@ class ChatRoomViewModel @AssistedInject constructor(
             }
         }
         viewModelScope.launch {
-            observeMessagesUseCase(roomId).collect { output ->
-                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(messages = output.result) }
-            }
+            window.flatMapLatest { limit ->
+                observeMessagesUseCase(ObserveMessagesUseCase.Input(roomId, limit))
+                    .filterIsInstance<UseCaseOutputWithStatus.Success<ImmutableList<ChatMessageUi>>>()
+                    .map { limit to it.result }
+            }.collect { (limit, messages) -> onMessages(limit, messages) }
         }
         viewModelScope.launch {
             connectionUseCase(Unit).collect { output ->
-                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(isOnline = output.result) }
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit
+                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(isOnline = output.result) }
+                    is UseCaseOutputWithStatus.Failed -> send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
+                }
             }
         }
         // Read whatever is on screen: on becoming visible and whenever a message arrives while visible.
         viewModelScope.launch {
-            val newestMessageId = observeMessagesUseCase(roomId)
-                .filterIsInstance<UseCaseOutputWithStatus.Success<ImmutableList<ChatMessageUi>>>()
-                .map {
-                    it.result.firstOrNull()?.id
-                }
+            val newestMessageId =
+                observeMessagesUseCase(ObserveMessagesUseCase.Input(roomId, limit = 1))
+                    .filterIsInstance<UseCaseOutputWithStatus.Success<ImmutableList<ChatMessageUi>>>()
+                    .map {
+                        it.result.firstOrNull()?.id
+                    }
             combine(isVisible, newestMessageId) { visible, newest ->
                 visible to newest
             }
                 .collect { (visible, _) ->
-                    if (visible) markRoomReadUseCase(roomId).awaitOutcome()
+                    if (!visible) return@collect
+                    // The unread badge follows the database, so there is no state to set here.
+                    markRoomReadUseCase(roomId).collect { output ->
+                        when (output) {
+                            is UseCaseOutputWithStatus.Progress -> Unit
+                            is UseCaseOutputWithStatus.Success -> Unit
+                            is UseCaseOutputWithStatus.Failed -> Unit
+                        }
+                    }
                 }
         }
     }
@@ -134,16 +225,42 @@ class ChatRoomViewModel @AssistedInject constructor(
     private fun onSend() {
         val text = _state.value.input
         if (text.isBlank()) return
-        savedStateHandle[KEY_INPUT] = ""
-        _state.update { it.copy(input = "") }
-        // A failed send stays in the list, marked failed with a resend button; nothing else to report here.
+        // A failed send stays in the list, marked failed with a resend button
         viewModelScope.launch {
             sendMessageUseCase(
                 SendMessageUseCase.Input(
                     roomId,
                     text
                 )
-            ).awaitOutcome()
+            ).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> {
+                        savedStateHandle[KEY_INPUT] = ""
+                        _state.update { it.copy(input = "") }
+                    }
+
+                    is UseCaseOutputWithStatus.Success -> Unit
+                    is UseCaseOutputWithStatus.Failed -> {
+                        send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The message's own status (SENDING, then SENT or FAILED) comes from the database, so the bubble updates by itself;
+     * a resend that can't go out says why.
+     */
+    private fun onResend(messageId: String) {
+        viewModelScope.launch {
+            resendMessageUseCase(messageId).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit
+                    is UseCaseOutputWithStatus.Success -> Unit
+                    is UseCaseOutputWithStatus.Failed -> send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
+                }
+            }
         }
     }
 

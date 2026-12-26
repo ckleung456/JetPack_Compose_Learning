@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -18,6 +19,7 @@ interface NotificationPermissionRepository {
     /** False below Android 13, where notifications need no runtime permission. */
     fun isRuntimePermission(): Boolean
     fun isGranted(): Boolean
+
     /**
      * Records that chat asks now, and returns whether this call was the first to do so. One atomic DataStore edit, so
      * two screens opening at once can't both ask.
@@ -30,10 +32,18 @@ class NotificationPermissionRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dataStore: DataStore<Preferences>,
 ) : NotificationPermissionRepository {
+    companion object {
+        private val ASKED = booleanPreferencesKey("chat.notificationPermissionAsked")
+    }
+
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
     override fun isRuntimePermission() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     override fun isGranted() = !isRuntimePermission() ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
 
     override suspend fun claimAsk(): Boolean {
         var claimed = false
@@ -42,9 +52,5 @@ class NotificationPermissionRepositoryImpl @Inject constructor(
             prefs[ASKED] = true
         }
         return claimed
-    }
-
-    private companion object {
-        val ASKED = booleanPreferencesKey("chat.notificationPermissionAsked")
     }
 }

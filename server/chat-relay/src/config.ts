@@ -30,6 +30,10 @@ export interface Config {
   trustProxy: boolean;
   /** scrypt cost (N). 2^15 in production; tests lower it to stay fast. */
   scryptCost: number;
+  /** Rooms with more members than this get room_hint frames instead of messages and coalesced notifications. */
+  largeRoomMembers: number;
+  /** In a large room, offline members get at most one notification per this many ms. */
+  pushCoalesceMs: number;
 }
 
 const blankToUndefined = (v: string | undefined) => (v && v.trim() ? v.trim() : undefined);
@@ -62,5 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     authRequired: bool(env.AUTH_REQUIRED, true),
     trustProxy: bool(env.TRUST_PROXY, false),
     scryptCost: int(env.SCRYPT_COST, 1 << 15),
+    largeRoomMembers: int(env.LARGE_ROOM_MEMBERS, 200),
+    pushCoalesceMs: nonNegativeInt(env.PUSH_COALESCE_MS, 60_000),
   };
 }

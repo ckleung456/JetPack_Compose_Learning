@@ -26,7 +26,7 @@ class FusedLocationAddressProvider(
     private val context: Context,
     private val fusedLocationClient: FusedLocationProviderClient,
     private val ioDispatcher: CoroutineDispatcher
-): LocationAddressProvider {
+) : LocationAddressProvider {
 
     override suspend fun getCurrentAddress(): Result<String, LocationError> {
         if (!context.hasLocationPermissions()) return Result.Error(LocationError.PERMISSION_DENIED)
@@ -61,7 +61,10 @@ class FusedLocationAddressProvider(
         val cancellationTokenSource = CancellationTokenSource()
         return try {
             fusedLocationClient
-                .getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cancellationTokenSource.token)
+                .getCurrentLocation(
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    cancellationTokenSource.token
+                )
                 .await()
                 ?: fusedLocationClient.lastLocation.await()
         } finally {
@@ -72,7 +75,7 @@ class FusedLocationAddressProvider(
     private suspend fun reverseGeocode(location: Location): Address? {
         if (!Geocoder.isPresent()) return null
 
-        val geocoder = Geocoder(context , Locale.getDefault())
+        val geocoder = Geocoder(context, Locale.getDefault())
         return when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> suspendCancellableCoroutine { continuation ->
                 geocoder.getFromLocation(
@@ -85,11 +88,12 @@ class FusedLocationAddressProvider(
                         }
 
                         override fun onError(errorMessage: String?) {
-                            continuation.resume(null) { _, _, _ ->}
+                            continuation.resume(null) { _, _, _ -> }
                         }
                     }
                 )
             }
+
             else -> withContext(ioDispatcher) {
                 @SuppressLint("Deprecated")
                 geocoder.getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()

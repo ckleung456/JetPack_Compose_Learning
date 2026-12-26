@@ -96,6 +96,7 @@ class ServerSettingsViewModel @Inject constructor(
                 is ServerSettingsDialog.ConfirmSignOut -> run(null) {
                     signOutAccountUseCase(dialog.everywhere).awaitOutcome()
                 }
+
                 null -> Unit
             }
         }

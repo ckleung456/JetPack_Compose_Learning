@@ -17,11 +17,11 @@ abstract class FlowUseCase<in INPUT, INTERMEDIATE, out RESULT> {
 
     protected open suspend fun errorResult(error: Throwable): RESULT? = null
 
-    open fun isValidInput(input: INPUT) : Boolean = true
+    open fun isValidInput(input: INPUT): Boolean = true
 
     abstract suspend fun onSucceedDataHandling(
         intermediate: @UnsafeVariance INTERMEDIATE
-    ) : UseCaseOutputWithStatus.Success<RESULT>
+    ): UseCaseOutputWithStatus.Success<RESULT>
 
     operator fun invoke(
         input: INPUT

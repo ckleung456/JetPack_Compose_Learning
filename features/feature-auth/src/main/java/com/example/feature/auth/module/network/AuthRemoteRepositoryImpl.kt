@@ -27,9 +27,22 @@ class AuthRemoteRepositoryImpl @Inject constructor(
         deviceId: String,
         idempotencyKey: String?,
     ): Result<AuthGrant, AuthError> =
-        authCall({ it?.toGrant() }) { api.register(RegisterRequestDto(email, password, displayName, deviceId), idempotencyKey) }
+        authCall({ it?.toGrant() }) {
+            api.register(
+                RegisterRequestDto(
+                    email,
+                    password,
+                    displayName,
+                    deviceId
+                ), idempotencyKey
+            )
+        }
 
-    override suspend fun login(email: String, password: String, deviceId: String): Result<AuthGrant, AuthError> =
+    override suspend fun login(
+        email: String,
+        password: String,
+        deviceId: String
+    ): Result<AuthGrant, AuthError> =
         authCall({ it?.toGrant() }) { api.login(LoginRequestDto(email, password, deviceId)) }
 
     override suspend fun refresh(refreshToken: String): Result<AuthGrant, AuthError> =
@@ -43,7 +56,8 @@ class AccountRemoteRepositoryImpl @Inject constructor(
     override suspend fun logout(deviceId: String): EmptyResult<AuthError> =
         authCall({ Unit }) { api.logout(LogoutRequestDto(deviceId)) }
 
-    override suspend fun logoutAll(): EmptyResult<AuthError> = authCall({ Unit }) { api.logoutAll(emptyMap()) }
+    override suspend fun logoutAll(): EmptyResult<AuthError> =
+        authCall({ Unit }) { api.logoutAll(emptyMap()) }
 
     override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> =
         authCall({ it?.toUser() }) { api.updateMe(UpdateMeRequestDto(displayName)) }
@@ -54,5 +68,10 @@ class AccountRemoteRepositoryImpl @Inject constructor(
         token: String,
         appVersion: String,
     ): EmptyResult<AuthError> =
-        authCall({ Unit }) { api.registerDevice(deviceId, DeviceRequestDto(channel.wireName, token, appVersion)) }
+        authCall({ Unit }) {
+            api.registerDevice(
+                deviceId,
+                DeviceRequestDto(channel.wireName, token, appVersion)
+            )
+        }
 }

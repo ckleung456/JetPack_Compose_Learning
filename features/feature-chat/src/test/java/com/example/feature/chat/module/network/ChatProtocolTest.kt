@@ -28,6 +28,20 @@ class ChatProtocolTest {
     }
 
     @Test
+    fun `decodes the protocol v3 frames`() {
+        assertEquals(
+            ServerFrame.SyncDone("hiking", upToSeq = 300, truncated = true, oldestSeq = 101),
+            protocol.decode("""{"type":"sync_done","roomId":"hiking","upToSeq":300,"truncated":true,"oldestSeq":101}"""),
+        )
+        assertEquals(ServerFrame.RoomHint("hiking", 7), protocol.decode("""{"type":"room_hint","roomId":"hiking","seq":7}"""))
+        val history = protocol.decode(
+            """{"type":"history_result","reqId":"r1","roomId":"hiking","messages":[{"type":"msg","id":"m1","roomId":"hiking","roomName":"Hiking","senderId":"u2","senderName":"Alex","text":"hi","sentAt":7,"seq":1}],"hasMore":false}"""
+        ) as ServerFrame.HistoryResult
+        assertEquals(listOf(1L), history.messages.map { it.seq })
+        assertTrue(protocol.encode(ClientFrame.Focus(null)).contains("\"roomId\":null"))
+    }
+
+    @Test
     fun `unknown frame types and malformed text decode to null`() {
         assertNull(protocol.decode("""{"type":"typing","roomId":"hiking"}"""))
         assertNull(protocol.decode("not json"))

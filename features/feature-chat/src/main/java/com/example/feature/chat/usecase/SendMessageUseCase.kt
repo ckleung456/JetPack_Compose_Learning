@@ -2,6 +2,7 @@ package com.example.feature.chat.usecase
 
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.model.domain.ChatError
+import com.example.feature.chat.model.local.getOrThrow
 import com.example.feature.chat.module.domain.ChatRepository
 import com.example.shared.lib.FlowUseCase
 import dagger.hilt.android.scopes.ViewModelScoped
@@ -26,5 +27,6 @@ class SendMessageUseCase @Inject constructor(
         emit(repository.sendMessage(input.roomId, input.text).getOrThrow())
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Unit) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Unit) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

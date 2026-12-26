@@ -14,7 +14,11 @@ import retrofit2.Response
 import java.io.IOException
 
 fun UserDto.toUser(): AuthUser? {
-    return AuthUser(id = id ?: return null, email = email.orEmpty(), displayName = displayName ?: return null)
+    return AuthUser(
+        id = id ?: return null,
+        email = email.orEmpty(),
+        displayName = displayName ?: return null
+    )
 }
 
 fun TokenBundleDto.toGrant(): AuthGrant? {
@@ -31,7 +35,10 @@ fun TokenBundleDto.toGrant(): AuthGrant? {
 private val gson = Gson()
 private val MALFORMED = AuthError.Server(code = "malformed_response", message = null)
 
-internal suspend fun <T, R> authCall(map: (T?) -> R?, call: suspend () -> Response<T>): Result<R, AuthError> = try {
+internal suspend fun <T, R> authCall(
+    map: (T?) -> R?,
+    call: suspend () -> Response<T>
+): Result<R, AuthError> = try {
     val response = call()
     if (response.isSuccessful) {
         map(response.body())?.let { Result.Success(it) } ?: Result.Error(MALFORMED)
@@ -48,10 +55,18 @@ internal suspend fun <T, R> authCall(map: (T?) -> R?, call: suspend () -> Respon
 }
 
 internal fun Response<*>.toAuthError(): AuthError {
-    val error = runCatching { gson.fromJson(errorBody()?.string(), ErrorEnvelopeDto::class.java)?.error }.getOrNull()
+    val error = runCatching {
+        gson.fromJson(
+            errorBody()?.string(),
+            ErrorEnvelopeDto::class.java
+        )?.error
+    }.getOrNull()
     val code = error?.code.orEmpty()
     return when {
-        code() == 429 -> AuthError.RateLimited(retryAfterSeconds = headers()["Retry-After"]?.toLongOrNull() ?: 60)
+        code() == 429 -> AuthError.RateLimited(
+            retryAfterSeconds = headers()["Retry-After"]?.toLongOrNull() ?: 60
+        )
+
         code == "invalid_credentials" -> AuthError.InvalidCredentials
         code == "email_taken" -> AuthError.EmailTaken
         // A register replay (same Idempotency-Key) whose password doesn't match the account the first attempt made:

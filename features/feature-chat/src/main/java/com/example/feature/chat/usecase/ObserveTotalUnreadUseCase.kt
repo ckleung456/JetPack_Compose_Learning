@@ -15,5 +15,6 @@ class ObserveTotalUnreadUseCase @Inject constructor(
 
     override suspend fun flowWork(input: Unit): Flow<Int> = repository.observeTotalUnread()
 
-    override suspend fun onSucceedDataHandling(intermediate: Int) = UseCaseOutputWithStatus.Success(intermediate.coerceAtLeast(0))
+    override suspend fun onSucceedDataHandling(intermediate: Int) =
+        UseCaseOutputWithStatus.Success(intermediate.coerceAtLeast(0))
 }

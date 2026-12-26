@@ -8,10 +8,10 @@ import kotlinx.collections.immutable.persistentListOf
 @Immutable
 data class ChatRoomState(
     val roomName: String = "",
-    /** Newest first, for the reversed list. */
     val messages: ImmutableList<ChatMessageUi> = persistentListOf(),
     val input: String = "",
     val isOnline: Boolean = false,
+    val loadingOlder: Boolean = false,
 ) {
     val canSend: Boolean get() = input.isNotBlank()
 }

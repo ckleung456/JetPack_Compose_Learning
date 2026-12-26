@@ -19,5 +19,6 @@ class ObserveConnectionUseCase @Inject constructor(
     override suspend fun flowWork(input: Unit): Flow<Boolean> =
         repository.connectionState.map { it == ConnectionState.CONNECTED }.distinctUntilChanged()
 
-    override suspend fun onSucceedDataHandling(intermediate: Boolean) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Boolean) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

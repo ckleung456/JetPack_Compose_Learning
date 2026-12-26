@@ -49,8 +49,14 @@ fun AppTopBar(
         actions = {
             actions()
             if (showSettings && openSettings != null) {
-                IconButton(onClick = openSettings, modifier = Modifier.testTag(ShellTestTags.SETTINGS_BUTTON)) {
-                    Icon(imageVector = Icons.Outlined.Settings, contentDescription = stringResource(R.string.cd_settings))
+                IconButton(
+                    onClick = openSettings,
+                    modifier = Modifier.testTag(ShellTestTags.SETTINGS_BUTTON)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.cd_settings)
+                    )
                 }
             }
         },

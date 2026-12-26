@@ -9,6 +9,7 @@ import com.example.auth.di.AuthScope
 import com.example.auth.model.AuthError
 import com.example.auth.model.AuthGrant
 import com.example.auth.model.AuthUser
+import com.example.auth.model.SessionLive
 import com.example.auth.model.SessionState
 import com.example.domain.Result
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -39,15 +41,19 @@ import javax.inject.Singleton
 class SessionManager @Inject constructor(
     private val local: SessionLocalRepository,
     private val remote: AuthRemoteRepository,
-    // A Provider: hooks (e.g. chat's) depend on clients that depend on this class, so they are resolved on first use.
-    private val signOutHooks: Provider<Set<@JvmSuppressWildcards SignOutHook>>,
+    private val signOutHooks: Provider<Set<@JvmSuppressWildcards SignOutHook>>, // A Provider: hooks (e.g. chat's) depend on clients that depend on this class, so they are resolved on first use.
     private val clock: AuthClock,
     @AuthScope scope: CoroutineScope,
 ) : SessionStateProvider {
-    /** What is served from memory. Replaced as a whole, so readers on other threads see a consistent snapshot. */
-    private data class Live(val user: AuthUser, val accessToken: String, val accessExpiresAt: Long, val yelpApiKey: String?)
+    companion object {
+        private const val TAG = "SessionManager"
 
-    @Volatile private var live: Live? = null
+        /** Refresh this long before the access token expires, so a request doesn't leave with a dying token. */
+        const val REFRESH_MARGIN_MS = 60_000L
+    }
+
+    @Volatile
+    private var live: SessionLive? = null
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     private val mutex = Mutex()
 
@@ -74,7 +80,7 @@ class SessionManager @Inject constructor(
         awaitRestored()
         val current = live ?: return null
         if (current.accessExpiresAt - clock.now() > REFRESH_MARGIN_MS) return current.accessToken
-        return when (val result = refresh(current.accessToken)) {
+        return when (val result = refresh(failedToken = current.accessToken)) {
             is Result.Success -> result.data
             is Result.Error -> if (result.error == AuthError.SessionExpired) null else current.accessToken
         }
@@ -96,11 +102,12 @@ class SessionManager @Inject constructor(
             signOutLocked()
             return Result.Error(AuthError.SessionExpired)
         }
-        when (val result = remote.refresh(stored.refreshToken)) {
+        when (val result = remote.refresh(refreshToken = stored.refreshToken)) {
             is Result.Success -> {
-                save(result.data)
+                save(grant = result.data)
                 Result.Success(result.data.accessToken)
             }
+
             is Result.Error -> {
                 if (result.error == AuthError.SessionExpired) signOutLocked()
                 result
@@ -111,15 +118,25 @@ class SessionManager @Inject constructor(
     /** A login or registration succeeded: keep the grant and become signed in. */
     suspend fun onSignedIn(grant: AuthGrant) = mutex.withLock {
         awaitRestored()
-        save(grant)
+        save(grant = grant)
     }
 
     /** The account changed on the server (e.g. a new display name). */
     suspend fun onUserUpdated(user: AuthUser) = mutex.withLock {
         val current = live ?: return@withLock
-        local.read()?.let { local.write(it.copy(email = user.email, displayName = user.displayName)) }
+        local.read()
+            ?.let {
+                local.write(
+                    session = it.copy(
+                        email = user.email,
+                        displayName = user.displayName
+                    )
+                )
+            }
         live = current.copy(user = user)
-        _state.value = SessionState.SignedIn(user)
+        _state.update {
+            SessionState.SignedIn(user = user)
+        }
     }
 
     /** Forgets the session on this device. Use [AccountService.signOut] to also end it on the server. */
@@ -133,15 +150,29 @@ class SessionManager @Inject constructor(
             return
         }
         // Even an expired access token is kept: the first request refreshes it.
-        live = Live(stored.toUser(), stored.accessToken, stored.accessExpiresAt, stored.yelpApiKey)
-        _state.value = SessionState.SignedIn(stored.toUser())
+        live = SessionLive(
+            user = stored.toUser(),
+            accessToken = stored.accessToken,
+            accessExpiresAt = stored.accessExpiresAt,
+            yelpApiKey = stored.yelpApiKey
+        )
+        _state.update {
+            SessionState.SignedIn(user = stored.toUser())
+        }
     }
 
     private suspend fun save(grant: AuthGrant) {
         // Disk first: if the process dies right after, the rotated refresh token must not be lost.
-        local.write(grant.toStoredSession())
-        live = Live(grant.user, grant.accessToken, grant.accessExpiresAt, grant.yelpApiKey)
-        _state.value = SessionState.SignedIn(grant.user)
+        local.write(session = grant.toStoredSession())
+        live = SessionLive(
+            user = grant.user,
+            accessToken = grant.accessToken,
+            accessExpiresAt = grant.accessExpiresAt,
+            yelpApiKey = grant.yelpApiKey
+        )
+        _state.update {
+            SessionState.SignedIn(user = grant.user)
+        }
     }
 
     private suspend fun signOutLocked() {
@@ -157,12 +188,5 @@ class SessionManager @Inject constructor(
                 Log.w(TAG, "Sign-out cleanup failed", e)
             }
         }
-    }
-
-    companion object {
-        private const val TAG = "SessionManager"
-
-        /** Refresh this long before the access token expires, so a request doesn't leave with a dying token. */
-        const val REFRESH_MARGIN_MS = 60_000L
     }
 }

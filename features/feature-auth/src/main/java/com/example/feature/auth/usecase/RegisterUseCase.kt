@@ -27,12 +27,31 @@ class RegisterUseCase @Inject constructor(
 ) : FlowUseCase<RegisterInput, StagedSignIn, StagedSignIn>() {
 
     override suspend fun flowWork(input: RegisterInput): Flow<StagedSignIn> = flow {
-        val email = AuthValidation.normalizeEmail(input.email)
-        val name = AuthValidation.cleanDisplayName(input.displayName)
-        AuthValidation.firstInvalid(email, input.password, name)?.let { throw ErrorExcept(AuthError.Validation(it)) }
-        val grant = remote.register(email, input.password, name, deviceIds.deviceId(), input.submissionKey).getOrThrow()
-        emit(StagedSignIn(grant, email, offerBiometric = offer.shouldOffer(email)))
+        val email = AuthValidation.normalizeEmail(raw = input.email)
+        val name = AuthValidation.cleanDisplayName(raw = input.displayName)
+        AuthValidation.firstInvalid(
+            email = email,
+            password = input.password,
+            displayName = name
+        )?.let { throw ErrorExcept(AuthError.Validation(it)) }
+        val grant =
+            remote.register(
+                email = email,
+                password = input.password,
+                displayName = name,
+                deviceId = deviceIds.deviceId(),
+                idempotencyKey = input.submissionKey
+            )
+                .getOrThrow()
+        emit(
+            StagedSignIn(
+                grant = grant,
+                email = email,
+                offerBiometric = offer.shouldOffer(email = email)
+            )
+        )
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: StagedSignIn) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: StagedSignIn) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

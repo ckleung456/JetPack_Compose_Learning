@@ -8,7 +8,7 @@ interface LocationAddressProvider {
     suspend fun getCurrentAddress(): Result<String, LocationError>
 }
 
-enum class LocationError: Error {
+enum class LocationError : Error {
     PERMISSION_DENIED,
     LOCATION_DISABLED,
     UNAVAILABLE,

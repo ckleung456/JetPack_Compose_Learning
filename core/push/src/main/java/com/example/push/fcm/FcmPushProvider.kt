@@ -25,7 +25,8 @@ class FcmPushProvider @Inject constructor(
 
     override fun isAvailable(): Boolean =
         config.isFcmConfigured &&
-            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+                GoogleApiAvailability.getInstance()
+                    .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 
     override suspend fun fetchToken(): String? {
         ensureFirebase()

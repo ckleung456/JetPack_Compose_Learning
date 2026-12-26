@@ -85,8 +85,8 @@ fun sessionManager(
 ) = SessionManager(
     local = local,
     remote = remote,
-    signOutHooks = Provider { setOf<SignOutHook>(hook) },
-    clock = AuthClock { now() },
+    signOutHooks = { setOf<SignOutHook>(hook) },
+    clock = { now() },
     scope = scope,
 )
 

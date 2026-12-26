@@ -5,12 +5,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import javax.inject.Provider
 
 class ServerModeRepositoryTest {
     private val changes = mutableListOf<Pair<AppMode, AppMode>>()
     private val store = FakePreferencesDataStore()
-    private fun repository() = ServerModeRepositoryImpl(store, Provider { setOf(ModeChangeHook { from, to -> changes += from to to }) })
+    private fun repository() = ServerModeRepositoryImpl(store) { setOf(ModeChangeHook { from, to -> changes += from to to }) }
 
     @Test
     fun `starts unset and remembers the choice`() = runTest {
@@ -31,7 +30,7 @@ class ServerModeRepositoryTest {
 
     @Test
     fun `a failing hook does not stop the switch`() = runTest {
-        val repo = ServerModeRepositoryImpl(store, Provider { setOf(ModeChangeHook { _, _ -> error("boom") }) })
+        val repo = ServerModeRepositoryImpl(store) { setOf(ModeChangeHook { _, _ -> error("boom") }) }
         repo.setMode(AppMode.SERVER)
         repo.setMode(AppMode.LOCAL)
         assertEquals(AppMode.LOCAL, repo.current())

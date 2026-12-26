@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.model.domain.ChatError
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
@@ -12,6 +13,7 @@ import com.example.feature.chat.model.domain.chats.ChatRoomsEvent
 import com.example.feature.chat.model.domain.chats.ChatRoomsState
 import com.example.feature.chat.model.domain.chats.RoomSearchState
 import com.example.feature.chat.model.domain.toChatUiText
+import com.example.feature.chat.model.domain.toRoomChangeUiText
 import com.example.feature.chat.usecase.AskNotificationPermissionOnceUseCase
 import com.example.feature.chat.usecase.CreateRoomUseCase
 import com.example.feature.chat.usecase.DeleteRoomUseCase
@@ -19,12 +21,13 @@ import com.example.feature.chat.usecase.JoinRoomUseCase
 import com.example.feature.chat.usecase.ObserveConnectionUseCase
 import com.example.feature.chat.usecase.ObserveChatAccountUseCase
 import com.example.feature.chat.usecase.ObserveRoomsUseCase
+import com.example.feature.chat.usecase.RetryRoomUseCase
 import com.example.feature.chat.usecase.SearchRoomsUseCase
 import com.example.feature.chat.usecase.SetDisplayNameUseCase
 import com.example.feature.chat.usecase.SignOutUseCase
-import com.example.feature.chat.usecase.awaitOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +54,7 @@ class ChatRoomsViewModel @Inject constructor(
     private val joinRoomUseCase: JoinRoomUseCase,
     private val searchRoomsUseCase: SearchRoomsUseCase,
     private val deleteRoomUseCase: DeleteRoomUseCase,
+    private val retryRoomUseCase: RetryRoomUseCase,
     private val displayNameUseCase: SetDisplayNameUseCase,
     private val signOutUseCase: SignOutUseCase,
     private val permissionOnceUseCase: AskNotificationPermissionOnceUseCase,
@@ -103,17 +107,24 @@ class ChatRoomsViewModel @Inject constructor(
             ChatRoomsAction.OnEditNameClick -> openDialog(ChatRoomsDialog.EditName(input = _state.value.displayName))
             is ChatRoomsAction.OnSignOutClick ->
                 if (_state.value.canSignOut) openDialog(ChatRoomsDialog.ConfirmSignOut(everywhere = action.everywhere))
+
             is ChatRoomsAction.OnDialogInputChange -> onDialogInputChange(action.text)
             ChatRoomsAction.OnDialogConfirm -> onDialogConfirm()
             ChatRoomsAction.OnDialogDismiss -> onDialogDismiss()
-            is ChatRoomsAction.OnRoomClick -> send(ChatRoomsEvent.NavigateToRoom(action.roomId))
+            is ChatRoomsAction.OnRoomClick -> onRoomClick(action.roomId)
             is ChatRoomsAction.OnRoomLongPress -> _state.update { it.copy(menuRoomId = action.roomId) }
             ChatRoomsAction.OnMenuDismiss -> _state.update { it.copy(menuRoomId = null) }
             is ChatRoomsAction.OnDeleteClick -> onDeleteClick(action.roomId)
+            is ChatRoomsAction.OnRetryClick -> retry(action.roomId, openWhenJoined = false)
             is ChatRoomsAction.OnSearchActiveChange -> onSearchActiveChange(action.active)
             is ChatRoomsAction.OnSearchQueryChange -> onSearchQueryChange(action.query)
             is ChatRoomsAction.OnSearchResultClick ->
-                joinAndOpen(RoomSummary(roomId = action.result.roomId, roomName = action.result.roomName))
+                joinAndOpen(
+                    RoomSummary(
+                        roomId = action.result.roomId,
+                        roomName = action.result.roomName
+                    )
+                )
         }
     }
 
@@ -129,6 +140,7 @@ class ChatRoomsViewModel @Inject constructor(
                             isLoaded = true
                         )
                     }
+
                     is UseCaseOutputWithStatus.Failed -> {
                         _state.update {
                             it.copy(isLoaded = true)
@@ -161,6 +173,7 @@ class ChatRoomsViewModel @Inject constructor(
                         dialog = when {
                             account.needsName && current.dialog !is ChatRoomsDialog.EditName ->
                                 ChatRoomsDialog.EditName(input = "", isRequired = true)
+
                             !account.needsName && (current.dialog as? ChatRoomsDialog.EditName)?.isRequired == true -> null
                             else -> current.dialog
                         },
@@ -169,11 +182,19 @@ class ChatRoomsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            val output = permissionOnceUseCase(Unit).awaitOutcome()
-            if (output is UseCaseOutputWithStatus.Success && output.result) send(ChatRoomsEvent.RequestNotificationPermission)
+            permissionOnceUseCase(Unit).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit
+                    is UseCaseOutputWithStatus.Success ->
+                        if (output.result) send(ChatRoomsEvent.RequestNotificationPermission)
+                    // Not asking is the safe side: the system settings can still turn notifications on.
+                    is UseCaseOutputWithStatus.Failed -> Unit
+                }
+            }
         }
         viewModelScope.launch {
-            searchQuery.debounce(SEARCH_DEBOUNCE_MS.milliseconds).distinctUntilChanged().collectLatest(::runSearch)
+            searchQuery.debounce(SEARCH_DEBOUNCE_MS.milliseconds).distinctUntilChanged()
+                .collectLatest(::runSearch)
         }
     }
 
@@ -184,12 +205,24 @@ class ChatRoomsViewModel @Inject constructor(
                 current.copy(
                     search = when (output) {
                         // A blank query finds nothing at once; no spinner for it.
-                        is UseCaseOutputWithStatus.Progress -> search.copy(isSearching = query.isNotBlank(), error = null)
+                        is UseCaseOutputWithStatus.Progress -> search.copy(
+                            isSearching = query.isNotBlank(),
+                            error = null
+                        )
                         // Offline, the result holds the matching joined rooms and says why the rest are missing.
                         is UseCaseOutputWithStatus.Success ->
-                            search.copy(isSearching = false, results = output.result.results, error = output.result.error)
+                            search.copy(
+                                isSearching = false,
+                                results = output.result.results,
+                                error = output.result.error
+                            )
+
                         is UseCaseOutputWithStatus.Failed ->
-                            search.copy(isSearching = false, results = persistentListOf(), error = output.error.toChatUiText())
+                            search.copy(
+                                isSearching = false,
+                                results = persistentListOf(),
+                                error = output.error.toChatUiText()
+                            )
                     }
                 )
             }
@@ -225,7 +258,11 @@ class ChatRoomsViewModel @Inject constructor(
                     savedStateHandle[KEY_CREATE_INPUT] = text
                     current.copy(dialog = dialog.copy(input = text, error = null))
                 }
-                is ChatRoomsDialog.EditName -> if (dialog.isSubmitting) current else current.copy(dialog = dialog.copy(input = text))
+
+                is ChatRoomsDialog.EditName -> if (dialog.isSubmitting) current else current.copy(
+                    dialog = dialog.copy(input = text)
+                )
+
                 else -> current
             }
         }
@@ -242,6 +279,7 @@ class ChatRoomsViewModel @Inject constructor(
             is ChatRoomsDialog.CreateRoom -> dialog.isSubmitting
             is ChatRoomsDialog.EditName -> dialog.isSubmitting
             is ChatRoomsDialog.ConfirmSignOut -> dialog.isSubmitting
+            is ChatRoomsDialog.ConfirmDelete -> dialog.isSubmitting
             else -> false
         }
         if (!busy) closeDialog()
@@ -256,26 +294,59 @@ class ChatRoomsViewModel @Inject constructor(
                 closeDialog()
                 joinAndOpen(dialog.room)
             }
-            is ChatRoomsDialog.ConfirmDelete -> viewModelScope.launch {
-                closeDialog()
-                val output = deleteRoomUseCase(dialog.roomId).awaitOutcome()
-                if (output is UseCaseOutputWithStatus.Failed) send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
-            }
+
+            is ChatRoomsDialog.ConfirmDelete -> submitDelete(dialog)
             null -> Unit
+        }
+    }
+
+    /** The dialog stays open, busy, until the server confirms the leave; one that doesn't finish leaves the room pending. */
+    private fun submitDelete(dialog: ChatRoomsDialog.ConfirmDelete) {
+        if (dialog.isSubmitting || dialog.roomId in _state.value.busyRoomIds) return
+        viewModelScope.launch {
+            deleteRoomUseCase(dialog.roomId).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> {
+                        setBusy(dialog.roomId, true)
+                        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true)) }
+                    }
+
+                    is UseCaseOutputWithStatus.Success -> {
+                        setBusy(dialog.roomId, false)
+                        closeDialog()
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> {
+                        setBusy(dialog.roomId, false)
+                        closeDialog()
+                        send(
+                            ChatRoomsEvent.ShowMessage(
+                                output.error.toRoomChangeUiText(
+                                    dialog.roomName,
+                                    isJoin = false
+                                )
+                            )
+                        )
+                    }
+                }
+            }
         }
     }
 
     private fun submitName(dialog: ChatRoomsDialog.EditName) {
         if (dialog.isSubmitting) return
-        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true)) }
         viewModelScope.launch {
-            when (val output = displayNameUseCase(dialog.input).awaitOutcome()) {
-                is UseCaseOutputWithStatus.Success -> closeDialog()
-                is UseCaseOutputWithStatus.Failed -> {
-                    _state.update { it.copy(dialog = dialog.copy(isSubmitting = false)) }
-                    send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+            displayNameUseCase(dialog.input).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress ->
+                        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true)) }
+
+                    is UseCaseOutputWithStatus.Success -> closeDialog()
+                    is UseCaseOutputWithStatus.Failed -> {
+                        _state.update { it.copy(dialog = dialog.copy(isSubmitting = false)) }
+                        send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+                    }
                 }
-                is UseCaseOutputWithStatus.Progress -> Unit
             }
         }
     }
@@ -286,39 +357,59 @@ class ChatRoomsViewModel @Inject constructor(
      */
     private fun submitSignOut(dialog: ChatRoomsDialog.ConfirmSignOut) {
         if (dialog.isSubmitting) return
-        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true)) }
         viewModelScope.launch {
-            when (val output = signOutUseCase(dialog.everywhere).awaitOutcome()) {
-                is UseCaseOutputWithStatus.Success -> closeDialog()
-                is UseCaseOutputWithStatus.Failed -> {
-                    _state.update { it.copy(dialog = dialog.copy(isSubmitting = false)) }
-                    send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+            signOutUseCase(dialog.everywhere).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress ->
+                        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true)) }
+
+                    is UseCaseOutputWithStatus.Success -> closeDialog()
+                    is UseCaseOutputWithStatus.Failed -> {
+                        _state.update { it.copy(dialog = dialog.copy(isSubmitting = false)) }
+                        send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
+                    }
                 }
-                is UseCaseOutputWithStatus.Progress -> Unit
             }
         }
     }
 
     private fun submitCreate(dialog: ChatRoomsDialog.CreateRoom) {
         if (dialog.isSubmitting) return
-        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true, error = null)) }
         viewModelScope.launch {
-            when (val output = createRoomUseCase(dialog.input).awaitOutcome()) {
-                is UseCaseOutputWithStatus.Success -> {
-                    closeDialog()
-                    send(ChatRoomsEvent.NavigateToRoom(output.result.roomId))
-                }
-                is UseCaseOutputWithStatus.Failed -> when (val error = output.error) {
-                    // The name is used: offer to join that room instead.
-                    is ChatError.NameTaken -> {
-                        savedStateHandle.remove<String>(KEY_CREATE_INPUT)
-                        _state.update { it.copy(dialog = ChatRoomsDialog.RoomExists(error.room)) }
+            createRoomUseCase(dialog.input).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress ->
+                        _state.update {
+                            it.copy(
+                                dialog = dialog.copy(
+                                    isSubmitting = true,
+                                    error = null
+                                )
+                            )
+                        }
+
+                    is UseCaseOutputWithStatus.Success -> {
+                        closeDialog()
+                        send(ChatRoomsEvent.NavigateToRoom(output.result.roomId))
                     }
-                    else -> _state.update {
-                        it.copy(dialog = dialog.copy(isSubmitting = false, error = error.toChatUiText()))
+
+                    is UseCaseOutputWithStatus.Failed -> when (val error = output.error) {
+                        // The name is used: offer to join that room instead.
+                        is ChatError.NameTaken -> {
+                            savedStateHandle.remove<String>(KEY_CREATE_INPUT)
+                            _state.update { it.copy(dialog = ChatRoomsDialog.RoomExists(error.room)) }
+                        }
+
+                        else -> _state.update {
+                            it.copy(
+                                dialog = dialog.copy(
+                                    isSubmitting = false,
+                                    error = error.toChatUiText()
+                                )
+                            )
+                        }
                     }
                 }
-                is UseCaseOutputWithStatus.Progress -> Unit
             }
         }
     }
@@ -328,16 +419,80 @@ class ChatRoomsViewModel @Inject constructor(
         openDialog(ChatRoomsDialog.ConfirmDelete(roomId = room.roomId, roomName = room.roomName))
     }
 
+    /** Opens the room once the server confirms the join; one that doesn't finish leaves the room pending in the list. */
     private fun joinAndOpen(room: RoomSummary) {
+        if (room.roomId in _state.value.busyRoomIds) return // a second tap while the first join is on its way
         viewModelScope.launch {
-            when (val output = joinRoomUseCase(room).awaitOutcome()) {
-                is UseCaseOutputWithStatus.Success -> {
-                    onSearchActiveChange(false)
-                    send(ChatRoomsEvent.NavigateToRoom(output.result))
+            joinRoomUseCase(room).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> setBusy(room.roomId, true)
+                    is UseCaseOutputWithStatus.Success -> {
+                        setBusy(room.roomId, false)
+                        onSearchActiveChange(false)
+                        send(ChatRoomsEvent.NavigateToRoom(output.result))
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> {
+                        setBusy(room.roomId, false)
+                        send(
+                            ChatRoomsEvent.ShowMessage(
+                                output.error.toRoomChangeUiText(
+                                    room.roomName,
+                                    isJoin = true
+                                )
+                            )
+                        )
+                    }
                 }
-                is UseCaseOutputWithStatus.Failed -> send(ChatRoomsEvent.ShowMessage(output.error.toChatUiText()))
-                is UseCaseOutputWithStatus.Progress -> Unit
             }
+        }
+    }
+
+    /** A room whose join is pending can't be opened yet: tapping it retries the join, and opens it once joined. */
+    private fun onRoomClick(roomId: String) {
+        val room = _state.value.rooms.firstOrNull { it.roomId == roomId }
+        if (room?.pending == RoomPending.JOIN) retry(roomId, openWhenJoined = true)
+        else send(ChatRoomsEvent.NavigateToRoom(roomId))
+    }
+
+    private fun retry(roomId: String, openWhenJoined: Boolean) {
+        if (roomId in _state.value.busyRoomIds) return
+        val roomName = _state.value.rooms.firstOrNull { it.roomId == roomId }?.roomName ?: roomId
+        viewModelScope.launch {
+            retryRoomUseCase(roomId).collect { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> setBusy(roomId, true)
+                    is UseCaseOutputWithStatus.Success -> {
+                        setBusy(roomId, false)
+                        if (openWhenJoined && output.result == RoomPending.JOIN) send(
+                            ChatRoomsEvent.NavigateToRoom(
+                                roomId
+                            )
+                        )
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> {
+                        setBusy(roomId, false)
+                        val isJoin =
+                            _state.value.rooms.firstOrNull { it.roomId == roomId }?.pending != RoomPending.LEAVE
+                        send(
+                            ChatRoomsEvent.ShowMessage(
+                                output.error.toRoomChangeUiText(
+                                    roomName,
+                                    isJoin
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setBusy(roomId: String, busy: Boolean) {
+        _state.update { current ->
+            val ids = if (busy) current.busyRoomIds + roomId else current.busyRoomIds - roomId
+            current.copy(busyRoomIds = ids.toPersistentSet())
         }
     }
 

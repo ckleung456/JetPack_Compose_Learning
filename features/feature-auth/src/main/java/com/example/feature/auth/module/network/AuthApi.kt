@@ -41,5 +41,8 @@ interface AccountApi {
     suspend fun updateMe(@Body body: UpdateMeRequestDto): Response<UserDto>
 
     @PUT("v1/devices/{deviceId}")
-    suspend fun registerDevice(@Path("deviceId") deviceId: String, @Body body: DeviceRequestDto): Response<Unit>
+    suspend fun registerDevice(
+        @Path("deviceId") deviceId: String,
+        @Body body: DeviceRequestDto
+    ): Response<Unit>
 }

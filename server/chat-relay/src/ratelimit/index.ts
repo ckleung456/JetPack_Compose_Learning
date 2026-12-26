@@ -92,4 +92,6 @@ export const LIMITS_RATE = {
   sendsPerUser: 20,
   sendsPerRoom: 200,
   sendWindowMs: 10_000,
+  /** Joins and leaves over REST (background retries), per user. */
+  membershipPerMinute: 30,
 } as const;

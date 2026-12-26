@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.feature.chat.model.domain.MessageStatus
+import com.example.feature.chat.model.domain.RoomPending
 
 @Entity(tableName = "chat_rooms")
 data class ChatRoomEntity(
@@ -14,8 +15,21 @@ data class ChatRoomEntity(
     val joinedAt: Long,
     val lastMessageAt: Long? = null,
     val lastMessagePreview: String? = null,
-    /** Others' messages sent after this are unread. */
-    val lastReadAt: Long = 0,
+    val lastReadAt: Long = 0, // Others' messages sent after this are unread.
+    /**
+     * Every message up to this seq is stored (or was skipped by a truncated sync: see [gapBeforeSeq]); where the next
+     * sync resumes. Only sync results and the live socket move it: pushes can arrive out of order or be coalesced,
+     * so a pushed message says nothing about the ones before it.
+     */
+    val syncedSeq: Long? = null,
+    /**
+     * Messages after [gapAfterSeq] and before [gapBeforeSeq] were left out by a truncated sync (the room missed more
+     * than a sync returns). Loaded on demand with history requests, which move [gapBeforeSeq] down until it closes.
+     */
+    val gapAfterSeq: Long? = null,
+    val gapBeforeSeq: Long? = null,
+    /** A join or leave the server hasn't confirmed yet (see [RoomPending]); null when the server has it. */
+    val pending: RoomPending? = null,
 )
 
 @Entity(

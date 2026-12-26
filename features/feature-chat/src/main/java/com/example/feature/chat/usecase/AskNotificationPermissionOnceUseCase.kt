@@ -28,5 +28,6 @@ class AskNotificationPermissionOnceUseCase @Inject constructor(
         emit(permission.isRuntimePermission() && !permission.isGranted() && permission.claimAsk())
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Boolean) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Boolean) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

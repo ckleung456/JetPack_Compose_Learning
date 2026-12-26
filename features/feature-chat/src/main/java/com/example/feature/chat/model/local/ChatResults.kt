@@ -1,4 +1,4 @@
-package com.example.feature.chat.usecase
+package com.example.feature.chat.model.local
 
 import com.example.domain.ErrorExcept
 import com.example.domain.Result

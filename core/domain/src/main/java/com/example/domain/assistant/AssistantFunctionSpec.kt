@@ -26,7 +26,8 @@ data class AssistantFunctionSpec(
     init {
         require(id.isNotBlank()) { "Function id must not be blank" }
         require(examples.isNotEmpty()) { "Function $id needs at least one example" }
-        require(params.map { it.name }.toSet().size == params.size) { "Function $id has duplicate parameter names" }
+        require(params.map { it.name }
+            .toSet().size == params.size) { "Function $id has duplicate parameter names" }
     }
 
     fun param(name: String): ParamSpec? = params.firstOrNull { it.name == name }

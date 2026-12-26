@@ -12,7 +12,29 @@ The server behind the app's accounts and chat (`features/feature-auth`, `feature
   Xiaomi/OPPO/vivo/Honor/Meizu phones in mainland China) to every device of members who have no open connection;
 - rate-limits REST calls and chat sends.
 
-The wire protocol (v2) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`.
+The wire protocol (v3) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. v2 apps keep
+working; they just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`).
+
+## Fan-out
+
+A message is stored once, in its room's log (read fan-out): members catch up with `sync`, reading from their own
+cursor. Live delivery happens right after the message is stored, and depends on each member's state:
+
+| Member | Room of ≤ `LARGE_ROOM_MEMBERS` | Larger room |
+|---|---|---|
+| Connected on some device | `msg` to each socket; a **silent** push (stored, no notification) to their installs without a socket | `msg` to sockets showing the room (`focus`), a `room_hint` to the other v3 sockets (the app syncs on it); no push |
+| Not connected | Notification push to every install | Notification push, at most one per room per `PUSH_COALESCE_MS` |
+
+The sender's other sockets get the message too. Silent pushes go to FCM and HMS installs only (JPush always shows a
+notification), and only when every socket of the user said which install it is (`hello.deviceId`).
+
+Pushes leave the sender's path: they go to an in-process queue, so a slow push service doesn't hold up the sender's
+next frame. A push is best effort; anything it doesn't deliver arrives with the next sync. Room membership for fan-out
+comes from a cache (a Redis set per room, else memory) kept in step on join, leave and hello.
+
+A sync answers each room with at most 200 messages, the newest, followed by `sync_done {upToSeq, truncated,
+oldestSeq}`. The app resumes from `upToSeq` and loads what a truncated sync left out with `history {beforeSeq}` when
+the user scrolls back. A socket that stops reading (over 1 MiB unsent) is dropped; the app reconnects and syncs.
 
 ## Modes: production services when present, local stand-ins otherwise
 
@@ -27,6 +49,7 @@ installed. The startup log says which mode each piece runs in, e.g. `Modes: db=s
 | Sessions | Redis (`REDIS_URL`, `ioredis`): refresh tokens in hashes, a SET of sessions per user, rotation and "sign out everywhere" as atomic Lua scripts | In-memory maps | Survive a restart (everyone signs in again) |
 | Rate limits | Redis sliding window (Lua) | In-memory | Limits shared across processes |
 | Message `seq` | Redis `INCR` per room, seeded from the database's `last_seq`; the database keeps the final value | In-memory counter seeded the same way | Several processes |
+| Room members (fan-out cache) | A Redis set per room, updated on join and leave, expiring after 5 minutes | In-memory cache | Several processes |
 | Access tokens | HS256 JWT (`JWT_SECRET` of at least 32 bytes, `jose`) | Unsigned mock tokens (`mock.<payload>.unsigned`): anyone can forge one | Anything real. **Refused when `NODE_ENV=production`** |
 
 Passwords are always hashed for real (scrypt, from `node:crypto`). In production (`NODE_ENV=production`) the server
@@ -105,6 +128,8 @@ All bodies are JSON. Errors are `{"error": {"code", "message"}}`, and a 429 carr
 | `GET /v1/me`, `PATCH /v1/me {displayName}` | Bearer | The account; a new display name is used for the next messages |
 | `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer | Where to push for this install (`fcm`, `hms`, `jpush`) |
 | `DELETE /v1/devices/:deviceId` | Bearer | |
+| `PUT /v1/rooms/:roomId/membership {roomName}` → `{room}` | Bearer | Joins the room, creating it if needed (as the socket's `join`); `roomName` must match the id (`400 invalid_room`). 30 joins and leaves a minute per user |
+| `DELETE /v1/rooms/:roomId/membership` → 204 | Bearer | Leaves the room. The app uses these two to finish a pending join or leave in the background, without a socket |
 | `GET /healthz`, `GET /readyz` | — | Liveness; readiness and modes |
 | `GET /ws` (upgrade) | Bearer header, or `?access_token=` | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
 
@@ -130,7 +155,9 @@ The client then retries, and each endpoint is built so the retry does no harm:
 | `POST /v1/auth/register` | With an `Idempotency-Key` (8-128 of `A-Z a-z 0-9 - _`), a retry of the same request answers 201 with the account the first attempt created, after checking the password. The same key with other data is 422 `idempotency_key_reused`; while the first attempt still runs, 409 `request_in_progress`. A failed attempt frees the key. Keys are kept 10 minutes (Redis, else memory) and never store tokens. Without a key a retry is 409 `email_taken`, as before |
 | `POST /v1/auth/login` (and register) | One session per device and account: signing in again replaces the device's previous session, so retries don't pile up sessions |
 | `create` (WebSocket) | Re-creating a room you created answers `created: true`; only someone else's room is `created: false` |
-| `logout`, `DELETE /v1/devices/:id`, `PUT /v1/devices/:id`, `PATCH /v1/me` | Already idempotent |
+| `join` / `leave` (WebSocket) | A hello that says v >= 4 is answered with `{"type":"welcome","v":4}`, which tells the app it may send a `reqId`. With a `reqId`, answered by `join_result` / `leave_result` once the membership is stored or removed; joining a room you're in, or leaving one you're not in, answers the same. Without a `reqId` they stay unanswered, as for older apps. The app keeps an unconfirmed join or leave as pending and retries it on every reconnect (or when the user taps Retry), and in the background over `/v1/rooms/:id/membership`; the next `hello` (which replaces the server's memberships) also settles one whose answer was lost |
+| Any WebSocket frame that fails on the server | Answered with `{"type":"error","code":"internal"}` carrying the frame's `reqId`, or the message `id` for a `send`, so the app fails the request (or marks the message for resend) at once instead of waiting for a timeout |
+| `logout`, `DELETE /v1/devices/:id`, `PUT /v1/devices/:id`, `PATCH /v1/me`, `PUT` / `DELETE /v1/rooms/:id/membership` | Already idempotent |
 
 Room seq numbers can have gaps: a seq taken by an attempt that lost a race, or that failed to store, is never reused.
 Clients sync with `seq > cursor`, so a gap is harmless.
@@ -149,6 +176,8 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 | `AUTH_REQUIRED` | `true` | `false` restores the old anonymous mode (the user id comes from `hello`). SQLite only, never in production |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for the client IP behind a reverse proxy |
 | `SCRYPT_COST` | `32768` | scrypt N |
+| `LARGE_ROOM_MEMBERS` | `200` | Rooms with more members get `room_hint` frames instead of messages, and coalesced notifications. See [Fan-out](#fan-out) |
+| `PUSH_COALESCE_MS` | `60000` | In a large room, offline members get at most one notification per this many ms |
 
 ## Deploy
 
@@ -183,6 +212,8 @@ through JPush, which routes each push through that brand's own channel; see
 ## Limitations
 
 - Rooms are public by design (the name is the id): anyone signed in can find and join one.
-- A single process holds the online connections. Postgres, Redis sessions, rate limits and `seq` already work across
-  processes, but fan-out to sockets on other instances still needs a shared pub/sub (e.g. Redis) before you run several.
+- A single process holds the online connections. Postgres, Redis sessions, rate limits, `seq` and the member cache
+  already work across processes, but running several still needs: presence in Redis (which installs are connected
+  anywhere, for the push decisions), a shared pub/sub (e.g. Redis) to deliver each message to sockets on other
+  instances, and a durable push queue (e.g. a Redis stream) in place of the in-process one.
 - No email verification or password reset. A real deployment adds both, plus breached-password checks.

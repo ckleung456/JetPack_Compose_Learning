@@ -32,6 +32,10 @@ interface ChatNotifier {
 class AndroidChatNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ChatNotifier {
+    companion object {
+        private const val CHANNEL_ID = "chat_messages"
+        private const val NOTIFICATION_ID = 1001
+    }
 
     private val manager = NotificationManagerCompat.from(context)
 
@@ -39,7 +43,9 @@ class AndroidChatNotifier @Inject constructor(
         if (!canNotify()) return
         ensureChannel()
 
-        val sender = Person.Builder().setName(message.senderName.ifBlank { "?" }).setKey(message.senderId).build()
+        val sender =
+            Person.Builder().setName(message.senderName.ifBlank { "?" }).setKey(message.senderId)
+                .build()
         val me = Person.Builder().setName(context.getString(R.string.chat_you)).build()
         // Append to the room's existing notification so it reads as a conversation.
         val style = manager.activeNotifications
@@ -66,14 +72,18 @@ class AndroidChatNotifier @Inject constructor(
     override fun cancel(roomId: String) = manager.cancel(roomId, NOTIFICATION_ID)
 
     override fun cancelAll() {
-        manager.activeNotifications.filter { it.id == NOTIFICATION_ID }.forEach { manager.cancel(it.tag, NOTIFICATION_ID) }
+        manager.activeNotifications.filter { it.id == NOTIFICATION_ID }
+            .forEach { manager.cancel(it.tag, NOTIFICATION_ID) }
     }
 
     private fun canNotify(): Boolean =
         manager.areNotificationsEnabled() &&
-            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED)
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) ==
+                        PackageManager.PERMISSION_GRANTED)
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -87,7 +97,8 @@ class AndroidChatNotifier @Inject constructor(
 
     /** Launches the app (whatever its launcher activity is) with the room to open. */
     private fun openRoomIntent(roomId: String): PendingIntent? {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        val launch =
+            context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         launch.putExtra(ChatDeepLink.EXTRA_ROOM_ID, roomId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(
@@ -96,10 +107,5 @@ class AndroidChatNotifier @Inject constructor(
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-    }
-
-    private companion object {
-        const val CHANNEL_ID = "chat_messages"
-        const val NOTIFICATION_ID = 1001
     }
 }

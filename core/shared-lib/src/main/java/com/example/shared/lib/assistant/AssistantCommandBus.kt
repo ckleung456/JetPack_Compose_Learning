@@ -56,16 +56,23 @@ class AssistantCommandBus @Inject constructor() {
 
     /** Opens the command's feature at its first screen and leaves the command there for the feature to take. */
     fun dispatch(command: AssistantCommand) {
-        val destination = requireNotNull(command.destination) { "Command ${command.functionId} has no destination" }
+        val destination =
+            requireNotNull(command.destination) { "Command ${command.functionId} has no destination" }
         navigate(NavigationRequest.To(destination = destination, popToRoot = true))
         val replaced = slot(destination).getAndSet(command)
         if (replaced != null) {
-            report(AssistantOutcome(commandId = replaced.id, status = AssistantOutcomeStatus.SUPERSEDED))
+            report(
+                AssistantOutcome(
+                    commandId = replaced.id,
+                    status = AssistantOutcomeStatus.SUPERSEDED
+                )
+            )
         }
     }
 
     /** The unconsumed command for [destination], if any. */
-    fun pendingCommand(destination: AppDestination): StateFlow<AssistantCommand?> = slot(destination).asStateFlow()
+    fun pendingCommand(destination: AppDestination): StateFlow<AssistantCommand?> =
+        slot(destination).asStateFlow()
 
     /** Takes [command] off its slot. Returns `false` if it was already taken or replaced by a newer command. */
     fun consume(command: AssistantCommand): Boolean {

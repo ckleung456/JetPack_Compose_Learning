@@ -10,7 +10,6 @@ import com.example.domain.Result
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Account actions that touch both the server and the local session. */
 @Singleton
 class AccountService @Inject constructor(
     private val sessions: SessionManager,
@@ -18,11 +17,7 @@ class AccountService @Inject constructor(
     private val deviceIds: DeviceIdRepository,
     private val biometrics: BiometricCredentialStore,
 ) : AccountActions {
-    /**
-     * Signs out. For this device only, the local session always ends, even offline: the server session then simply
-     * expires. For [everywhere], the server must confirm first, otherwise the other devices would stay signed in while
-     * the user believes they are not; the error is returned and nothing changes locally.
-     */
+
     override suspend fun signOut(everywhere: Boolean): EmptyResult<AuthError> {
         if (everywhere) {
             val result = account.logoutAll()
@@ -30,7 +25,7 @@ class AccountService @Inject constructor(
             // "Everywhere" usually means a lost or shared device: fingerprint sign-in must not bring the account back.
             biometrics.clear()
         } else {
-            account.logout(deviceIds.deviceId()) // best effort
+            account.logout(deviceId = deviceIds.deviceId())
         }
         sessions.signOutLocally()
         return Result.Success(Unit)

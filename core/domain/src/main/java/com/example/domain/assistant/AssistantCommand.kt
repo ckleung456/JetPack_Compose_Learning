@@ -54,10 +54,15 @@ data class AssistantOutcome(
 }
 
 /** This command's outcome, with an optional string-resource message. */
-fun AssistantCommand.outcome(status: AssistantOutcomeStatus, resId: Int? = null, vararg args: String) = AssistantOutcome(
+fun AssistantCommand.outcome(
+    status: AssistantOutcomeStatus,
+    resId: Int? = null,
+    vararg args: String
+) = AssistantOutcome(
     commandId = id,
     status = status,
     message = resId?.let { AssistantMessage.Resource(it, args.toList()) },
 )
 
-fun AssistantCommand.success(resId: Int, vararg args: String) = outcome(AssistantOutcomeStatus.SUCCESS, resId, *args)
+fun AssistantCommand.success(resId: Int, vararg args: String) =
+    outcome(AssistantOutcomeStatus.SUCCESS, resId, *args)

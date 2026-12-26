@@ -12,7 +12,6 @@ import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
 
-/** The push channels. The app provides [com.example.push.PushConfig]; features add [PushMessageHandler]s. */
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class PushModule {

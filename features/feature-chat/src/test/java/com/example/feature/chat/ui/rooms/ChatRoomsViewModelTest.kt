@@ -9,6 +9,8 @@ import com.example.auth.model.AuthError
 import com.example.feature.chat.MainDispatcherRule
 import com.example.feature.chat.R
 import com.example.feature.chat.model.domain.ChatError
+import com.example.feature.chat.model.domain.RoomPending
+import com.example.feature.chat.model.domain.RoomResultUi
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsDialog
@@ -25,9 +27,11 @@ import com.example.feature.chat.FakeNotificationPermission
 import com.example.feature.chat.ProfileGraph
 import com.example.auth.mode.AppMode
 import com.example.feature.chat.usecase.ObserveRoomsUseCase
+import com.example.feature.chat.usecase.RetryRoomUseCase
 import com.example.feature.chat.usecase.SearchRoomsUseCase
 import com.example.feature.chat.usecase.SignOutUseCase
 import com.example.presentation.model.UiText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -65,6 +69,7 @@ class ChatRoomsViewModelTest {
             joinRoomUseCase = JoinRoomUseCase(repository),
             searchRoomsUseCase = SearchRoomsUseCase(repository),
             deleteRoomUseCase = DeleteRoomUseCase(repository, notifier),
+            retryRoomUseCase = RetryRoomUseCase(repository, notifier),
             displayNameUseCase = graph.setDisplayName(),
             signOutUseCase = SignOutUseCase(account),
             permissionOnceUseCase = AskNotificationPermissionOnceUseCase(permission),
@@ -255,6 +260,120 @@ class ChatRoomsViewModelTest {
         vm.onAction(ChatRoomsAction.OnDialogConfirm)
         assertEquals(listOf("hiking"), repository.deleted)
         assertTrue(vm.state.value.rooms.isEmpty())
+    }
+
+    @Test
+    fun `a join on its way shows the room busy, ignores a second tap, and opens the room once the server confirms`() = runTest {
+        val gate = CompletableDeferred<Unit>().also { repository.commandGate = it }
+        repository.searchResult = { Result.Success(listOf(RoomSummary("books", "Books"))) }
+        val vm = viewModel()
+        vm.onAction(ChatRoomsAction.OnSearchActiveChange(true))
+        vm.onAction(ChatRoomsAction.OnSearchQueryChange("boo"))
+        advanceTimeBy(301)
+        val result = vm.state.value.search.results.single()
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnSearchResultClick(result))
+            vm.onAction(ChatRoomsAction.OnSearchResultClick(result))
+            assertEquals(setOf("books"), vm.state.value.busyRoomIds)
+            expectNoEvents()
+
+            gate.complete(Unit)
+            assertEquals(ChatRoomsEvent.NavigateToRoom("books"), awaitItem())
+            expectNoEvents()
+        }
+        assertEquals(1, repository.joined.size)
+        assertTrue(vm.state.value.busyRoomIds.isEmpty())
+    }
+
+    @Test
+    fun `a join that doesn't reach the server says it's kept, and the room shows pending`() = runTest {
+        repository.joinResult = Result.Error(ChatError.NotConnected)
+        val vm = viewModel()
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnSearchResultClick(RoomResultUi("books", "Books", isJoined = false)))
+            val message = (awaitItem() as ChatRoomsEvent.ShowMessage).message as UiText.StringResource
+            assertEquals(R.string.chat_join_pending_message, message.id)
+        }
+        assertEquals(RoomPending.JOIN, vm.state.value.rooms.single().pending)
+        assertTrue(vm.state.value.busyRoomIds.isEmpty())
+    }
+
+    @Test
+    fun `the delete dialog stays busy until the server confirms, then closes`() = runTest {
+        val gate = CompletableDeferred<Unit>().also { repository.commandGate = it }
+        repository.rooms.value = listOf(room("hiking"))
+        val vm = viewModel()
+        vm.onAction(ChatRoomsAction.OnDeleteClick("hiking"))
+
+        vm.onAction(ChatRoomsAction.OnDialogConfirm)
+        assertEquals(ChatRoomsDialog.ConfirmDelete("hiking", "Hiking", isSubmitting = true), vm.state.value.dialog)
+        vm.onAction(ChatRoomsAction.OnDialogDismiss) // can't be dismissed while busy
+        vm.onAction(ChatRoomsAction.OnDialogConfirm) // nor sent twice
+        assertTrue(vm.state.value.dialog != null)
+
+        gate.complete(Unit)
+        assertNull(vm.state.value.dialog)
+        assertEquals(listOf("hiking"), repository.deleted)
+        assertTrue(vm.state.value.rooms.isEmpty())
+    }
+
+    @Test
+    fun `a delete that doesn't reach the server closes the dialog, says it's kept, and the room shows pending`() = runTest {
+        repository.deleteResult = Result.Error(ChatError.Timeout)
+        repository.rooms.value = listOf(room("hiking"))
+        val vm = viewModel()
+        vm.onAction(ChatRoomsAction.OnDeleteClick("hiking"))
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnDialogConfirm)
+            val message = (awaitItem() as ChatRoomsEvent.ShowMessage).message as UiText.StringResource
+            assertEquals(R.string.chat_leave_pending_message, message.id)
+        }
+        assertNull(vm.state.value.dialog)
+        assertEquals(RoomPending.LEAVE, vm.state.value.rooms.single().pending)
+    }
+
+    @Test
+    fun `tapping a room whose join is pending retries it and opens the room once joined`() = runTest {
+        repository.rooms.value = listOf(room("hiking", pending = RoomPending.JOIN))
+        val vm = viewModel()
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnRoomClick("hiking"))
+            assertEquals(ChatRoomsEvent.NavigateToRoom("hiking"), awaitItem())
+        }
+        assertEquals(listOf(RoomSummary("hiking", "Hiking")), repository.joined)
+        assertNull(vm.state.value.rooms.single().pending)
+    }
+
+    @Test
+    fun `retry finishes a pending leave without opening anything`() = runTest {
+        repository.rooms.value = listOf(room("hiking", pending = RoomPending.LEAVE))
+        val vm = viewModel()
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnRetryClick("hiking"))
+            expectNoEvents()
+        }
+        assertEquals(listOf("hiking"), repository.deleted)
+        assertTrue(vm.state.value.rooms.isEmpty())
+    }
+
+    @Test
+    fun `a retry that fails again says why and keeps the room pending`() = runTest {
+        repository.rooms.value = listOf(room("hiking", pending = RoomPending.JOIN))
+        repository.joinResult = Result.Error(ChatError.NotConnected)
+        val vm = viewModel()
+
+        vm.events.test {
+            vm.onAction(ChatRoomsAction.OnRetryClick("hiking"))
+            val message = (awaitItem() as ChatRoomsEvent.ShowMessage).message as UiText.StringResource
+            assertEquals(R.string.chat_join_pending_message, message.id)
+        }
+        assertEquals(RoomPending.JOIN, vm.state.value.rooms.single().pending)
+        assertTrue(vm.state.value.busyRoomIds.isEmpty())
     }
 
     @Test

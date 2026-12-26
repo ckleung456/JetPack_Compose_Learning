@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -32,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +46,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +59,7 @@ import com.example.feature.chat.R
 import com.example.feature.chat.ui.components.ChatRoomsDialogHost
 import com.example.feature.chat.model.domain.tests.ChatTestTags
 import com.example.feature.chat.model.domain.ChatRoomUi
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.domain.RoomResultUi
 import com.example.feature.chat.model.domain.chats.ChatRoomsAction
 import com.example.feature.chat.model.domain.chats.ChatRoomsEvent
@@ -75,7 +81,8 @@ fun ChatRoomsRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
@@ -84,13 +91,18 @@ fun ChatRoomsRoot(
             is ChatRoomsEvent.ShowMessage -> scope.launch {
                 snackbarHostState.showSnackbar(event.message.asString(context))
             }
+
             ChatRoomsEvent.RequestNotificationPermission ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
         }
     }
-    ChatRoomsScreen(state = state, onAction = viewModel::onAction, snackbarHostState = snackbarHostState)
+    ChatRoomsScreen(
+        state = state,
+        onAction = viewModel::onAction,
+        snackbarHostState = snackbarHostState
+    )
 }
 
 @Composable
@@ -111,14 +123,20 @@ fun ChatRoomsScreen(
                         onClick = { onAction(ChatRoomsAction.OnSearchActiveChange(!state.search.isActive)) },
                         modifier = Modifier.testTag(ChatTestTags.SEARCH),
                     ) {
-                        Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.chat_search_rooms))
+                        Icon(
+                            Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.chat_search_rooms)
+                        )
                     }
                     Box {
                         IconButton(
                             onClick = { onAction(ChatRoomsAction.OnAccountMenuClick) },
                             modifier = Modifier.testTag(ChatTestTags.ACCOUNT_MENU),
                         ) {
-                            Icon(Icons.Outlined.Person, contentDescription = stringResource(R.string.chat_account_menu))
+                            Icon(
+                                Icons.Outlined.Person,
+                                contentDescription = stringResource(R.string.chat_account_menu)
+                            )
                         }
                         DropdownMenu(
                             expanded = state.isAccountMenuOpen,
@@ -158,10 +176,16 @@ fun ChatRoomsScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier
+            .fillMaxSize()
+            .padding(padding)) {
             if (!state.isOnline) OfflineBanner()
             if (state.search.isActive) {
-                SearchContent(state = state.search, onAction = onAction)
+                SearchContent(
+                    state = state.search,
+                    busyRoomIds = state.busyRoomIds,
+                    onAction = onAction
+                )
             } else {
                 RoomList(state = state, onAction = onAction)
             }
@@ -199,13 +223,16 @@ private fun RoomList(state: ChatRoomsState, onAction: (ChatRoomsAction) -> Unit)
         return
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag(ChatTestTags.ROOM_LIST),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(ChatTestTags.ROOM_LIST),
         contentPadding = PaddingValues(bottom = 88.dp), // clear the FAB
     ) {
         items(items = state.rooms, key = { it.roomId }) { room ->
             RoomRow(
                 room = room,
                 isMenuOpen = state.menuRoomId == room.roomId,
+                isBusy = room.isUpdating || room.roomId in state.busyRoomIds,
                 onAction = onAction,
                 modifier = Modifier.animateItem(),
             )
@@ -219,37 +246,78 @@ private fun RoomList(state: ChatRoomsState, onAction: (ChatRoomsAction) -> Unit)
 private fun RoomRow(
     room: ChatRoomUi,
     isMenuOpen: Boolean,
+    isBusy: Boolean,
     onAction: (ChatRoomsAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val longPressLabel = stringResource(R.string.chat_room_options)
     Box(modifier = modifier) {
         ListItem(
-            headlineContent = { Text(room.roomName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
+            headlineContent = {
                 Text(
-                    text = room.preview ?: stringResource(R.string.chat_no_messages_yet),
+                    room.roomName,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis
                 )
             },
+            supportingContent = {
+                when (room.pending) {
+                    null -> Text(
+                        text = room.preview ?: stringResource(R.string.chat_no_messages_yet),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    else -> Text(
+                        text = stringResource(
+                            if (room.pending == RoomPending.JOIN) R.string.chat_room_join_pending
+                            else R.string.chat_room_leave_pending
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        modifier = Modifier.testTag(ChatTestTags.roomPending(room.roomId)),
+                    )
+                }
+            },
             trailingContent = {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(room.timeLabel, style = MaterialTheme.typography.labelSmall)
-                    if (room.unreadCount > 0) {
-                        Badge { Text(if (room.unreadCount > 99) "99+" else room.unreadCount.toString()) }
+                when {
+                    isBusy -> CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag(ChatTestTags.roomBusy(room.roomId)),
+                        strokeWidth = 2.dp,
+                    )
+
+                    room.pending != null -> {
+                        val retryLabel = stringResource(R.string.chat_retry_room, room.roomName)
+                        TextButton(
+                            onClick = { onAction(ChatRoomsAction.OnRetryClick(room.roomId)) },
+                            modifier = Modifier
+                                .testTag(ChatTestTags.roomRetry(room.roomId))
+                                .semantics { contentDescription = retryLabel },
+                        ) { Text(stringResource(R.string.chat_retry)) }
+                    }
+
+                    else -> Column(horizontalAlignment = Alignment.End) {
+                        Text(room.timeLabel, style = MaterialTheme.typography.labelSmall)
+                        if (room.unreadCount > 0) {
+                            Badge { Text(if (room.unreadCount > 99) "99+" else room.unreadCount.toString()) }
+                        }
                     }
                 }
             },
             modifier = Modifier
                 .combinedClickable(
+                    enabled = !isBusy,
                     onClick = { onAction(ChatRoomsAction.OnRoomClick(room.roomId)) },
                     onLongClick = { onAction(ChatRoomsAction.OnRoomLongPress(room.roomId)) },
                     onLongClickLabel = longPressLabel,
                 )
                 .testTag(ChatTestTags.room(room.roomId)),
         )
-        DropdownMenu(expanded = isMenuOpen, onDismissRequest = { onAction(ChatRoomsAction.OnMenuDismiss) }) {
+        DropdownMenu(
+            expanded = isMenuOpen,
+            onDismissRequest = { onAction(ChatRoomsAction.OnMenuDismiss) }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.chat_delete)) },
                 leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
@@ -261,7 +329,11 @@ private fun RoomRow(
 }
 
 @Composable
-private fun SearchContent(state: RoomSearchState, onAction: (ChatRoomsAction) -> Unit) {
+private fun SearchContent(
+    state: RoomSearchState,
+    busyRoomIds: Set<String>,
+    onAction: (ChatRoomsAction) -> Unit
+) {
     // Opening search goes straight to typing.
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -290,33 +362,52 @@ private fun SearchContent(state: RoomSearchState, onAction: (ChatRoomsAction) ->
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(items = state.results, key = { it.roomId }) { result ->
-                SearchResultRow(result = result, onClick = { onAction(ChatRoomsAction.OnSearchResultClick(result)) })
+                SearchResultRow(
+                    result = result,
+                    isBusy = result.roomId in busyRoomIds,
+                    onClick = { onAction(ChatRoomsAction.OnSearchResultClick(result)) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SearchResultRow(result: RoomResultUi, onClick: () -> Unit) {
+private fun SearchResultRow(result: RoomResultUi, isBusy: Boolean, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(result.roomName) },
         trailingContent = {
-            Text(
-                text = stringResource(if (result.isJoined) R.string.chat_open_room else R.string.chat_join),
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-            )
+            if (isBusy) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag(ChatTestTags.roomBusy(result.roomId)),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Text(
+                    text = stringResource(if (result.isJoined) R.string.chat_open_room else R.string.chat_join),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         },
         modifier = Modifier
-            .combinedClickable(onClick = onClick)
+            .combinedClickable(enabled = !isBusy, onClick = onClick)
             .testTag(ChatTestTags.searchResult(result.roomId)),
     )
 }
 
 @Composable
 private fun EmptyMessage(text: String) {
-    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(modifier = Modifier
+        .fillMaxWidth()
+        .padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -332,6 +423,14 @@ private fun ChatRoomsScreenPreview() {
                 rooms = persistentListOf(
                     ChatRoomUi("hiking", "Hiking", "See you Saturday!", "10:42", unreadCount = 3),
                     ChatRoomUi("books", "Books", null, "Mon", unreadCount = 0),
+                    ChatRoomUi(
+                        "climbing",
+                        "Climbing",
+                        null,
+                        "Tue",
+                        unreadCount = 0,
+                        pending = RoomPending.JOIN
+                    ),
                 ),
             ),
             onAction = {},

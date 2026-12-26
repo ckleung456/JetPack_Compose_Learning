@@ -44,6 +44,13 @@
     <string name="chat_resend">Resend message</string>
     <string name="chat_not_sent">Not sent</string>
     <string name="chat_anonymous">Anonymous</string>
+    <string name="chat_room_join_pending">Not joined yet</string>
+    <string name="chat_room_leave_pending">Leaving didn’t finish</string>
+    <string name="chat_retry">Retry</string>
+    <string name="chat_retry_room">Retry %1$s</string>
+    <string name="chat_join_pending_message">Couldn’t join “%1$s” yet. It’s kept in your chats and tried again when you’re back online.</string>
+    <string name="chat_leave_pending_message">Couldn’t leave “%1$s” yet. It’s kept in your chats and tried again when you’re back online.</string>
+    <string name="chat_error_not_joined">You haven’t joined this room yet. It’s tried again when you’re back online, or tap Retry in your chats.</string>
     <string name="chat_room_not_found">This room is no longer on this device</string>
     <string name="chat_you">You</string>
 

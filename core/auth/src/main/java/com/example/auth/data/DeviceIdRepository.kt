@@ -17,17 +17,20 @@ import javax.inject.Singleton
 class DeviceIdRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
 ) {
-    @Volatile private var cached: String? = null
+    private companion object {
+        val DEVICE_ID = stringPreferencesKey("auth.deviceId")
+    }
+
+    @Volatile
+    private var cached: String? = null
 
     suspend fun deviceId(): String {
         cached?.let { return it }
         dataStore.data.first()[DEVICE_ID]?.let { return it.also { id -> cached = id } }
         var id = ""
-        dataStore.edit { prefs -> id = prefs[DEVICE_ID] ?: UUID.randomUUID().toString().also { prefs[DEVICE_ID] = it } }
+        dataStore.edit { prefs ->
+            id = prefs[DEVICE_ID] ?: UUID.randomUUID().toString().also { prefs[DEVICE_ID] = it }
+        }
         return id.also { cached = it }
-    }
-
-    private companion object {
-        val DEVICE_ID = stringPreferencesKey("auth.deviceId")
     }
 }

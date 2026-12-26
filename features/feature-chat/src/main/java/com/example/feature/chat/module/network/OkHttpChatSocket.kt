@@ -66,7 +66,10 @@ class OkHttpChatSocket(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             // OkHttp delivers on its reader thread; tryEmit drops only if 256 frames are waiting on a stalled collector.
-            if (isCurrent(webSocket) && !_incoming.tryEmit(text)) Log.w(TAG, "Dropped a frame: collector too slow")
+            if (isCurrent(webSocket) && !_incoming.tryEmit(text)) Log.w(
+                TAG,
+                "Dropped a frame: collector too slow"
+            )
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

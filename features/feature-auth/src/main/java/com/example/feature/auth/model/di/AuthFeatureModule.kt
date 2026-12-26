@@ -52,7 +52,8 @@ abstract class AuthFeatureModule {
 
     companion object {
         /** The relay server's REST base, e.g. http://10.0.2.2:8080/ (always ends with a slash for Retrofit). */
-        private val baseUrl = BuildConfig.AUTH_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" }
+        private val baseUrl =
+            BuildConfig.AUTH_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" }
 
         @Provides
         @Singleton

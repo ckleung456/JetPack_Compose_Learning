@@ -31,7 +31,11 @@ class AuthAssistantSkill @Inject constructor() : AssistantSkill {
                 "switch to {mode} mode",
             ),
             params = listOf(
-                ParamSpec(PARAM_MODE, modeChoice, AssistantMessage.Resource(R.string.assistant_prompt_server_mode)),
+                ParamSpec(
+                    PARAM_MODE,
+                    modeChoice,
+                    AssistantMessage.Resource(R.string.assistant_prompt_server_mode)
+                ),
             ),
             keywords = setOf("server", "mode"),
         ),

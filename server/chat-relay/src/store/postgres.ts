@@ -1,11 +1,15 @@
 import { isUniqueViolation, withTransaction, type PgPool } from "../infra/postgres.js";
 import { LIMITS, type MsgFrame, type RoomDto } from "../protocol.js";
+import { trimSync } from "./sync.js";
 import type {
   ChatStore,
   CreateUserResult,
   Device,
   DeviceStore,
   InsertResult,
+  MembershipChange,
+  RoomCursor,
+  RoomSync,
   Stores,
   SyncCursor,
   User,
@@ -85,23 +89,29 @@ class PgChatStore implements ChatStore {
     await this.pool.query("DELETE FROM room_members WHERE room_id = $1 AND user_id = $2", [roomId, userId]);
   }
 
-  async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<void> {
-    await withTransaction(this.pool, async (tx) => {
+  async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<MembershipChange> {
+    return withTransaction(this.pool, async (tx) => {
       const keep = rooms.map((r) => r.roomId);
       // Only touch what changed: rooms the app no longer lists are left, the rest are (re)inserted.
-      await tx.query("DELETE FROM room_members WHERE user_id = $1 AND NOT (room_id = ANY($2::text[]))", [userId, keep]);
-      if (rooms.length === 0) return;
+      const removed = await tx.query(
+        "DELETE FROM room_members WHERE user_id = $1 AND NOT (room_id = ANY($2::text[])) RETURNING room_id",
+        [userId, keep]
+      );
+      const change = { added: [] as string[], removed: removed.rows.map((r) => r.room_id as string) };
+      if (rooms.length === 0) return change;
       await tx.query(
         `INSERT INTO rooms (room_id, room_name, created_at)
          SELECT * FROM unnest($1::text[], $2::text[], array_fill($3::bigint, ARRAY[$4::int]))
          ON CONFLICT (room_id) DO NOTHING`,
         [keep, rooms.map((r) => r.roomName), now, rooms.length]
       );
-      await tx.query(
+      const added = await tx.query(
         `INSERT INTO room_members (room_id, user_id, joined_at)
-         SELECT unnest($1::text[]), $2, $3 ON CONFLICT DO NOTHING`,
+         SELECT unnest($1::text[]), $2, $3 ON CONFLICT DO NOTHING RETURNING room_id`,
         [keep, userId, now]
       );
+      change.added = added.rows.map((r) => r.room_id as string);
+      return change;
     });
   }
 
@@ -159,6 +169,56 @@ class PgChatStore implements ChatStore {
       `SELECT m.*, r.room_name FROM messages m JOIN rooms r ON r.room_id = m.room_id
        WHERE m.room_id = $1 AND m.${column} > $2 ORDER BY m.seq DESC LIMIT $3`,
       [roomId, value, limit]
+    );
+    return rows.reverse().map(toFrame);
+  }
+
+  /**
+   * Seq cursors in one round trip: the membership check, the "anything new?" check against rooms.last_seq, and the
+   * newest [limit] + 1 messages of each room (the extra row only tells that there were more). Time cursors (protocol
+   * v1) keep the per-room query.
+   */
+  async syncRooms(userId: string, cursors: RoomCursor[], limit: number): Promise<RoomSync[]> {
+    const bySeq = cursors.filter((c): c is { roomId: string; sinceSeq: number } => "sinceSeq" in c);
+    const result: RoomSync[] = [];
+    if (bySeq.length > 0) {
+      const { rows } = await this.pool.query(
+        `SELECT c.room_id AS cursor_room, r.room_name, r.last_seq, m.*
+         FROM unnest($1::text[], $2::bigint[]) AS c(room_id, since)
+         JOIN room_members rm ON rm.room_id = c.room_id AND rm.user_id = $3
+         JOIN rooms r ON r.room_id = c.room_id
+         LEFT JOIN LATERAL (
+           SELECT * FROM messages m
+           WHERE m.room_id = c.room_id AND m.seq > c.since AND r.last_seq > c.since
+           ORDER BY m.seq DESC LIMIT $4
+         ) m ON true`,
+        [bySeq.map((c) => c.roomId), bySeq.map((c) => c.sinceSeq), userId, limit + 1]
+      );
+      const rooms = new Map<string, RoomSync>();
+      for (const row of rows) {
+        const roomId = row.cursor_room as string;
+        let room = rooms.get(roomId);
+        if (!room) {
+          room = { roomId, lastSeq: Number(row.last_seq), messages: [], truncated: false };
+          rooms.set(roomId, room);
+        }
+        if (row.seq !== null) room.messages.push(toFrame({ ...row, room_id: roomId }));
+      }
+      for (const room of rooms.values()) result.push(trimSync(room, limit));
+    }
+    for (const c of cursors) {
+      if ("sinceSeq" in c || !(await this.isMember(userId, c.roomId))) continue;
+      const messages = await this.messagesSince(c.roomId, c, limit + 1);
+      result.push(trimSync({ roomId: c.roomId, lastSeq: await this.lastSeq(c.roomId), messages, truncated: false }, limit));
+    }
+    return result;
+  }
+
+  async messagesBefore(roomId: string, beforeSeq: number, limit: number): Promise<MsgFrame[]> {
+    const { rows } = await this.pool.query(
+      `SELECT m.*, r.room_name FROM messages m JOIN rooms r ON r.room_id = m.room_id
+       WHERE m.room_id = $1 AND m.seq < $2 ORDER BY m.seq DESC LIMIT $3`,
+      [roomId, beforeSeq, limit]
     );
     return rows.reverse().map(toFrame);
   }

@@ -43,15 +43,9 @@ class BiometricChallenge(val cipher: Cipher, val forEncryption: Boolean)
 data class BiometricCredentials(val email: String, val password: String)
 
 sealed interface BiometricError : Error {
-    /** No strong biometric on this device, or none enrolled. */
     data object Unavailable : BiometricError
-
-    /** A fingerprint was added or all were removed since enrolling: the key is gone, so is the saved password. */
     data object Invalidated : BiometricError
-
-    /** Nothing saved. */
     data object NotEnrolled : BiometricError
-
     data object Failed : BiometricError
 }
 
@@ -74,7 +68,11 @@ interface BiometricCredentialStore {
     suspend fun prepareDecrypt(): Result<BiometricChallenge, BiometricError>
 
     /** [challenge] must have passed the prompt. */
-    suspend fun save(challenge: BiometricChallenge, email: String, password: String): EmptyResult<BiometricError>
+    suspend fun save(
+        challenge: BiometricChallenge,
+        email: String,
+        password: String
+    ): EmptyResult<BiometricError>
 
     suspend fun read(challenge: BiometricChallenge): Result<BiometricCredentials, BiometricError>
 
@@ -100,22 +98,26 @@ class KeystoreBiometricCredentialStore @Inject constructor(
         private val DECLINED = booleanPreferencesKey("biometric.declined")
     }
 
-    private val prefs = dataStore.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+    private val prefs =
+        dataStore.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
 
     override val enrolledEmail: Flow<String?> = prefs
         .map { p -> p[EMAIL]?.takeIf { p[CIPHERTEXT] != null } }
         .distinctUntilChanged()
 
-    override val declined: Flow<Boolean> = prefs.map { it[DECLINED] ?: false }.distinctUntilChanged()
+    override val declined: Flow<Boolean> =
+        prefs.map { it[DECLINED] ?: false }.distinctUntilChanged()
 
     override fun isDeviceCapable(): Boolean =
-        BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+        BiometricManager.from(context)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+                BiometricManager.BIOMETRIC_SUCCESS
 
     override fun prepareEncrypt(): Result<BiometricChallenge, BiometricError> {
         if (!isDeviceCapable()) return Result.Error(BiometricError.Unavailable)
         return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+            val cipher =
+                Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
             Result.Success(BiometricChallenge(cipher, forEncryption = true))
         } catch (e: KeyPermanentlyInvalidatedException) {
             deleteKey()
@@ -134,10 +136,17 @@ class KeystoreBiometricCredentialStore @Inject constructor(
 
     override suspend fun prepareDecrypt(): Result<BiometricChallenge, BiometricError> {
         if (!isDeviceCapable()) return Result.Error(BiometricError.Unavailable)
-        val iv = prefs.first()[IV]?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return Result.Error(BiometricError.NotEnrolled)
+        val iv =
+            prefs.first()[IV]?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return Result.Error(
+                BiometricError.NotEnrolled
+            )
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-                init(Cipher.DECRYPT_MODE, existingKey() ?: throw KeyPermanentlyInvalidatedException(), GCMParameterSpec(TAG_BITS, iv))
+                init(
+                    Cipher.DECRYPT_MODE,
+                    existingKey() ?: throw KeyPermanentlyInvalidatedException(),
+                    GCMParameterSpec(TAG_BITS, iv)
+                )
             }
             Result.Success(BiometricChallenge(cipher, forEncryption = false))
         } catch (e: KeyPermanentlyInvalidatedException) {
@@ -149,7 +158,11 @@ class KeystoreBiometricCredentialStore @Inject constructor(
         }
     }
 
-    override suspend fun save(challenge: BiometricChallenge, email: String, password: String): EmptyResult<BiometricError> {
+    override suspend fun save(
+        challenge: BiometricChallenge,
+        email: String,
+        password: String
+    ): EmptyResult<BiometricError> {
         if (!challenge.forEncryption) return Result.Error(BiometricError.Failed)
         return try {
             val ciphertext = challenge.cipher.doFinal(password.toByteArray(Charsets.UTF_8))
@@ -170,9 +183,17 @@ class KeystoreBiometricCredentialStore @Inject constructor(
         if (challenge.forEncryption) return Result.Error(BiometricError.Failed)
         val p = prefs.first()
         val email = p[EMAIL] ?: return Result.Error(BiometricError.NotEnrolled)
-        val ciphertext = p[CIPHERTEXT]?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return Result.Error(BiometricError.NotEnrolled)
+        val ciphertext =
+            p[CIPHERTEXT]?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return Result.Error(
+                BiometricError.NotEnrolled
+            )
         return try {
-            Result.Success(BiometricCredentials(email, String(challenge.cipher.doFinal(ciphertext), Charsets.UTF_8)))
+            Result.Success(
+                BiometricCredentials(
+                    email,
+                    String(challenge.cipher.doFinal(ciphertext), Charsets.UTF_8)
+                )
+            )
         } catch (e: GeneralSecurityException) {
             Log.w(TAG, "Can't decrypt", e)
             Result.Error(BiometricError.Failed)
@@ -196,21 +217,25 @@ class KeystoreBiometricCredentialStore @Inject constructor(
 
     private fun existingKey(): SecretKey? = keyStore().getKey(KEY_ALIAS, null) as? SecretKey
 
-    private fun key(): SecretKey = existingKey() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        .apply {
-            init(
-                KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    // Every use needs a fresh strong-biometric authentication, and enrolling a new fingerprint
-                    // destroys the key (someone who adds their finger can't unlock the saved password).
-                    .setUserAuthenticationRequired(true)
-                    .setInvalidatedByBiometricEnrollment(true)
-                    .build()
-            )
-        }
-        .generateKey()
+    private fun key(): SecretKey =
+        existingKey() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            .apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        // Every use needs a fresh strong-biometric authentication, and enrolling a new fingerprint
+                        // destroys the key (someone who adds their finger can't unlock the saved password).
+                        .setUserAuthenticationRequired(true)
+                        .setInvalidatedByBiometricEnrollment(true)
+                        .build()
+                )
+            }
+            .generateKey()
 
     private fun deleteKey() {
         runCatching { keyStore().deleteEntry(KEY_ALIAS) }

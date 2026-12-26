@@ -11,7 +11,8 @@ object RoomNames {
 
     fun toRoomId(name: String): String = clean(name).lowercase()
 
-    fun isValid(name: String): Boolean = clean(name).let { it.isNotEmpty() && it.length <= MAX_LENGTH }
+    fun isValid(name: String): Boolean =
+        clean(name).let { it.isNotEmpty() && it.length <= MAX_LENGTH }
 
     private val WHITESPACE = Regex("\\s+")
 }

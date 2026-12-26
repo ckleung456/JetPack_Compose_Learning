@@ -15,5 +15,6 @@ class ObserveBiometricSignInUseCase @Inject constructor(
     override suspend fun flowWork(input: Unit): Flow<String?> =
         store.enrolledEmail.map { email -> email?.takeIf { store.isDeviceCapable() } }
 
-    override suspend fun onSucceedDataHandling(intermediate: String?) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: String?) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }

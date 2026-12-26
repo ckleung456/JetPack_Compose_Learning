@@ -53,8 +53,14 @@ fun ServerModeDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (isChecking) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
                         Text(stringResource(R.string.server_mode_checking))
                     }
                 }
@@ -86,6 +92,11 @@ fun ServerModeDialog(
 @Composable
 private fun ServerModeDialogPreview() {
     MaterialTheme {
-        ServerModeDialog("http://10.0.2.2:8080/", isChecking = false, isUnreachable = true, onYes = {}, onNo = {})
+        ServerModeDialog(
+            "http://10.0.2.2:8080/",
+            isChecking = false,
+            isUnreachable = true,
+            onYes = {},
+            onNo = {})
     }
 }

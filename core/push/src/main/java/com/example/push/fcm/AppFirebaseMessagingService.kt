@@ -12,8 +12,10 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class AppFirebaseMessagingService : FirebaseMessagingService() {
 
-    @Inject lateinit var dispatcher: PushMessageDispatcher
-    @Inject lateinit var tokens: PushTokenRepository
+    @Inject
+    lateinit var dispatcher: PushMessageDispatcher
+    @Inject
+    lateinit var tokens: PushTokenRepository
 
     override fun onNewToken(token: String) {
         tokens.onNewToken(PushType.FCM, token)

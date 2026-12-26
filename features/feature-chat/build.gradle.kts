@@ -32,11 +32,18 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
     implementation(libs.okhttp3)
+    // Background retries of joins and leaves: REST calls from a WorkManager job.
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
 
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.okhttp3.mockwebserver)
+    testImplementation(libs.androidx.work.testing)
     // An in-memory database of just the chat tables for repository tests.
     kspTest(libs.androidx.room.compiler)
 }

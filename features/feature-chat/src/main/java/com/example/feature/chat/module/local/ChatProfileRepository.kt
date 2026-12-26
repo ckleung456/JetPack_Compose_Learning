@@ -19,6 +19,11 @@ import javax.inject.Singleton
 
 /** Who "I" am in chat. */
 interface ChatProfileRepository {
+    companion object {
+        /** Same limit as the server's (LIMITS.senderNameLength). */
+        const val MAX_NAME_LENGTH = 24
+    }
+
     val identity: Flow<ChatIdentity>
 
     /** Emits only while the identity is complete. */
@@ -26,11 +31,6 @@ interface ChatProfileRepository {
 
     /** Suspends until the identity is complete. */
     suspend fun current(): ChatProfile = profile.first()
-
-    companion object {
-        /** Same limit as the server's (LIMITS.senderNameLength). */
-        const val MAX_NAME_LENGTH = 24
-    }
 }
 
 /**
@@ -57,6 +57,7 @@ class ModeAwareChatProfileRepository @Inject constructor(
                         ChatIdentity.Ready(ChatProfile(profile.userId, name), isAccount = false)
                     }
                 }
+
                 AppMode.SERVER -> sessions.state.map { session ->
                     val user = (session as? SessionState.SignedIn)?.user
                     if (user == null) {
@@ -65,10 +66,12 @@ class ModeAwareChatProfileRepository @Inject constructor(
                         ChatIdentity.Ready(ChatProfile(user.id, user.displayName), isAccount = true)
                     }
                 }
+
                 AppMode.UNSET -> flowOf(ChatIdentity.Unavailable)
             }
         }
         .distinctUntilChanged()
 
-    override val profile: Flow<ChatProfile> = identity.mapNotNull { (it as? ChatIdentity.Ready)?.profile }.distinctUntilChanged()
+    override val profile: Flow<ChatProfile> =
+        identity.mapNotNull { (it as? ChatIdentity.Ready)?.profile }.distinctUntilChanged()
 }

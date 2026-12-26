@@ -16,6 +16,9 @@ sealed interface ChatRoomsAction {
     data class OnRoomLongPress(val roomId: String) : ChatRoomsAction
     data object OnMenuDismiss : ChatRoomsAction
     data class OnDeleteClick(val roomId: String) : ChatRoomsAction
+
+    /** Send a room's pending join or leave again. */
+    data class OnRetryClick(val roomId: String) : ChatRoomsAction
     data class OnSearchActiveChange(val active: Boolean) : ChatRoomsAction
     data class OnSearchQueryChange(val query: String) : ChatRoomsAction
     data class OnSearchResultClick(val result: RoomResultUi) : ChatRoomsAction

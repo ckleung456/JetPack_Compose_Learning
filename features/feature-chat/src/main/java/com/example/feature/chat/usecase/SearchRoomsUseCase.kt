@@ -3,6 +3,7 @@ package com.example.feature.chat.usecase
 import com.example.domain.Result
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.model.domain.ChatError
+import com.example.feature.chat.model.domain.RoomPending
 import com.example.feature.chat.model.domain.RoomSearchResultUi
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.domain.toUi
@@ -42,7 +43,8 @@ class SearchRoomsUseCase @Inject constructor(
             return@flow
         }
         val joined = repository.observeRooms().first()
-        val joinedIds = joined.map { it.roomId }.toSet()
+        // A room whose join is still pending isn't joined yet: picking it retries the join.
+        val joinedIds = joined.filter { it.pending != RoomPending.JOIN }.map { it.roomId }.toSet()
         when (val result = repository.searchRooms(query)) {
             is Result.Success -> emit(Outcome(result.data, joinedIds))
             is Result.Error -> {
@@ -54,10 +56,12 @@ class SearchRoomsUseCase @Inject constructor(
         }
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Outcome) = UseCaseOutputWithStatus.Success(
-        RoomSearchResultUi(
-            results = intermediate.rooms.map { it.toUi(intermediate.joinedIds) }.toImmutableList(),
-            error = intermediate.error?.toUiText(),
+    override suspend fun onSucceedDataHandling(intermediate: Outcome) =
+        UseCaseOutputWithStatus.Success(
+            RoomSearchResultUi(
+                results = intermediate.rooms.map { it.toUi(intermediate.joinedIds) }
+                    .toImmutableList(),
+                error = intermediate.error?.toUiText(),
+            )
         )
-    )
 }

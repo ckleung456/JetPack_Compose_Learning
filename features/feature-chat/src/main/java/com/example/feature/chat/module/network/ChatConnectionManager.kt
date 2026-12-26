@@ -1,5 +1,6 @@
 package com.example.feature.chat.module.network
 
+import com.example.feature.chat.module.domain.ChatRepository
 import com.example.auth.mode.AppMode
 import com.example.auth.mode.AppModeProvider
 import com.example.auth.model.SessionState
@@ -40,6 +41,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class ChatConnectionManager @Inject constructor(
     private val socket: ChatSocket,
     private val sync: ChatSyncHandler,
+    private val repository: ChatRepository,
     private val foreground: AppForegroundMonitor,
     private val network: NetworkMonitor,
     private val sessions: SessionStateProvider,
@@ -47,6 +49,18 @@ class ChatConnectionManager @Inject constructor(
     private val pushTokens: PushTokenRepository,
     @ChatScope private val scope: CoroutineScope,
 ) {
+    companion object {
+        const val BACKGROUND_GRACE_MS = 5_000L
+        private const val BASE_BACKOFF_MS = 1_000L
+        private const val MAX_BACKOFF_MS = 60_000L
+
+        /** 1s, 2s, 4s ... capped at a minute, with up to 30% jitter so clients don't reconnect in lockstep. */
+        internal fun backoffMs(attempt: Int, random: Random = Random): Long {
+            val base = min(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl min(attempt, 16))
+            return base + (base * 0.3 * random.nextDouble()).toLong()
+        }
+    }
+
     private val started = AtomicBoolean(false)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,13 +68,18 @@ class ChatConnectionManager @Inject constructor(
         if (!started.compareAndSet(false, true)) return
 
         scope.launch { sync.processIncoming() }
+        // A join or leave left pending by an earlier run: finish it in the background, even if the app isn't opened.
+        scope.launch { repository.schedulePendingInBackground() }
 
         scope.launch {
             // With the server: only while signed in. Without it: always (anonymous, as before sign in existed).
             val allowed = combine(modes.mode, sessions.state) { mode, session ->
                 mode == AppMode.LOCAL || (mode == AppMode.SERVER && session is SessionState.SignedIn)
             }.distinctUntilChanged()
-            combine(foreground.isForeground, network.isOnline) { visible, online -> visible && online }
+            combine(
+                foreground.isForeground,
+                network.isOnline
+            ) { visible, online -> visible && online }
                 .distinctUntilChanged()
                 // Quick app switches (e.g. to the camera and back) keep the connection.
                 .transformLatest { shouldConnect ->
@@ -80,7 +99,11 @@ class ChatConnectionManager @Inject constructor(
                 if (mode == AppMode.LOCAL) pushTokens.token else flowOf(null)
             }
             combine(socket.state, localPushToken) { state, token -> state to token }
-                .collectLatest { (state, token) -> if (state == ConnectionState.CONNECTED) sync.onConnected(token) }
+                .collectLatest { (state, token) ->
+                    if (state == ConnectionState.CONNECTED) sync.onConnected(
+                        token
+                    )
+                }
         }
     }
 
@@ -99,18 +122,6 @@ class ChatConnectionManager @Inject constructor(
             }
         } finally {
             socket.disconnect()
-        }
-    }
-
-    companion object {
-        const val BACKGROUND_GRACE_MS = 5_000L
-        private const val BASE_BACKOFF_MS = 1_000L
-        private const val MAX_BACKOFF_MS = 60_000L
-
-        /** 1s, 2s, 4s ... capped at a minute, with up to 30% jitter so clients don't reconnect in lockstep. */
-        internal fun backoffMs(attempt: Int, random: Random = Random): Long {
-            val base = min(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl min(attempt, 16))
-            return base + (base * 0.3 * random.nextDouble()).toLong()
         }
     }
 }

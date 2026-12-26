@@ -42,6 +42,20 @@
         <meta-data
             android:name="com.huawei.hms.client.appid"
             android:value="appid=${HMS_APP_ID}" />
+        <!--
+            WorkManager starts from MyApplication.workManagerConfiguration (Hilt's worker factory, for chat's background
+            retries), not from its own startup initializer.
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
         <!-- The assistant's AppFunction service is declared in :feature-assistant's manifest and merged in. -->
     </application>
 

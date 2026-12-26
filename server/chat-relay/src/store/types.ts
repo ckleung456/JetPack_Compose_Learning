@@ -22,6 +22,26 @@ export interface User {
 /** Where a sync starts: after a sequence number (protocol v2), or after a server time (v1 clients). */
 export type SyncCursor = { sinceSeq: number } | { since: number };
 
+/** One room of a sync request. */
+export type RoomCursor = { roomId: string } & SyncCursor;
+
+/**
+ * One room's sync answer. [lastSeq]: the room's last_seq read together with [messages]. [truncated]: more messages
+ * matched than the limit; [messages] are the newest of them.
+ */
+export interface RoomSync {
+  roomId: string;
+  lastSeq: number;
+  messages: MsgFrame[];
+  truncated: boolean;
+}
+
+/** How a hello changed the user's memberships, so caches can follow. */
+export interface MembershipChange {
+  added: string[];
+  removed: string[];
+}
+
 /** Result of storing a message: stored, the same client id was already stored, or its seq was taken. */
 export type InsertResult = "ok" | "duplicate_id" | "seq_conflict";
 
@@ -35,7 +55,7 @@ export interface ChatStore {
   addMember(userId: string, roomId: string, now: number): Promise<void>;
   removeMember(userId: string, roomId: string): Promise<void>;
   /** Replaces the user's memberships with exactly [rooms] (the app's own list is the truth). */
-  setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<void>;
+  setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<MembershipChange>;
   isMember(userId: string, roomId: string): Promise<boolean>;
   members(roomId: string): Promise<string[]>;
   /** The highest persisted sequence number in the room (0 if none); seeds the sequence counter. */
@@ -45,6 +65,13 @@ export interface ChatStore {
   insertMessage(m: MsgFrame): Promise<InsertResult>;
   /** Messages after [cursor], oldest first, at most [limit] (the newest ones if there are more). */
   messagesSince(roomId: string, cursor: SyncCursor, limit?: number): Promise<MsgFrame[]>;
+  /**
+   * A whole sync for [userId]: for each cursor of a room the user is in, the newest messages after it (at most
+   * [limit]). Rooms the user isn't in are left out. Rooms with nothing new are still listed, with no messages.
+   */
+  syncRooms(userId: string, cursors: RoomCursor[], limit: number): Promise<RoomSync[]>;
+  /** Messages before [beforeSeq], oldest first: the newest [limit] of them. */
+  messagesBefore(roomId: string, beforeSeq: number, limit: number): Promise<MsgFrame[]>;
 }
 
 export type CreateUserResult = "created" | "email_taken";

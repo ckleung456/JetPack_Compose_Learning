@@ -7,6 +7,7 @@ import com.example.push.PushToken
 import com.example.push.PushTokenRepository
 import com.example.push.PushType
 import com.example.feature.chat.FakeAccount
+import com.example.feature.chat.FakeChatRepository
 import com.example.feature.chat.FakeChatSocket
 import com.example.feature.chat.model.domain.ConnectionState
 import com.example.feature.chat.module.domain.ChatSyncHandler
@@ -30,6 +31,7 @@ class ChatConnectionManagerTest {
     private val account = FakeAccount()
     private val modes = FakeAppMode(AppMode.SERVER)
     private val pushTokens = PushTokenRepository()
+    private val repository = FakeChatRepository()
     private var connectedCalls = 0
     private val pushTokensSent = mutableListOf<PushToken?>()
 
@@ -44,6 +46,7 @@ class ChatConnectionManagerTest {
     private fun TestScope.start() = ChatConnectionManager(
         socket = socket,
         sync = sync,
+        repository = repository,
         foreground = object : AppForegroundMonitor { override val isForeground = foreground },
         network = object : NetworkMonitor { override val isOnline = online },
         sessions = account,

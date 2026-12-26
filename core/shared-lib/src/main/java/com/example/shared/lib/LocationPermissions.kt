@@ -16,7 +16,10 @@ val LOCATION_PERMISSIONS = arrayOf(
 )
 
 fun Context.openAppSettings() {
-    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", packageName, null)
+    )
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     startActivity(intent)
 }
@@ -26,6 +29,7 @@ fun Context.hasLocationPermissions(): Boolean = LOCATION_PERMISSIONS.any {
 }
 
 fun Context.isLocationEnabled(): Boolean {
-    val locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+    val locationManager =
+        getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
     return LocationManagerCompat.isLocationEnabled(locationManager)
 }

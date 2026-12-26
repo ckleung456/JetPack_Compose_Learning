@@ -17,13 +17,14 @@ class SetBiometricSignInUseCase @Inject constructor(
 
     override suspend fun flowWork(input: Boolean): Flow<Boolean> = flow {
         if (input) {
-            store.setDeclined(false)
+            store.setDeclined(declined = false)
         } else {
             store.clear()
-            store.setDeclined(true)
+            store.setDeclined(declined = true)
         }
         emit(input)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: Boolean) = UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: Boolean) =
+        UseCaseOutputWithStatus.Success(intermediate)
 }
