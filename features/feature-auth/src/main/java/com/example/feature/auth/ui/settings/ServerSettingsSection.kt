@@ -163,7 +163,11 @@ fun ServerSettingsContent(
     when (val dialog = state.dialog) {
         is ServerSettingsDialog.ChangePassword -> ChangePasswordDialog(dialog, onAction)
         is ServerSettingsDialog.DeleteAccount -> DeleteAccountDialog(dialog, onAction)
-        is ServerSettingsDialog.ConfirmUseLocal, is ServerSettingsDialog.ConfirmSignOut -> ConfirmDialog(dialog, onAction)
+        is ServerSettingsDialog.ConfirmUseLocal, is ServerSettingsDialog.ConfirmSignOut -> ConfirmDialog(
+            dialog,
+            onAction
+        )
+
         null -> Unit
     }
 }
@@ -179,6 +183,7 @@ private fun ConfirmDialog(dialog: ServerSettingsDialog, onAction: (ServerSetting
                         when (dialog) {
                             is ServerSettingsDialog.ConfirmSignOut ->
                                 if (dialog.everywhere) R.string.settings_sign_out_everywhere else R.string.settings_sign_out
+
                             else -> R.string.settings_confirm_local_title
                         }
                     )
@@ -190,6 +195,7 @@ private fun ConfirmDialog(dialog: ServerSettingsDialog, onAction: (ServerSetting
                         when (dialog) {
                             is ServerSettingsDialog.ConfirmSignOut ->
                                 if (dialog.everywhere) R.string.settings_confirm_sign_out_everywhere else R.string.settings_confirm_sign_out
+
                             else -> R.string.settings_confirm_local_message
                         }
                     )
@@ -220,7 +226,10 @@ private fun ChangePasswordDialog(
         title = { Text(stringResource(R.string.settings_change_password)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.settings_change_password_message), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.settings_change_password_message),
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 DialogPasswordField(
                     label = stringResource(R.string.settings_current_password),
                     value = dialog.currentPassword,
@@ -267,7 +276,10 @@ private fun DeleteAccountDialog(
         title = { Text(stringResource(R.string.settings_delete_account_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.settings_delete_account_message), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.settings_delete_account_message),
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 DialogPasswordField(
                     label = stringResource(R.string.settings_current_password),
                     value = dialog.password,

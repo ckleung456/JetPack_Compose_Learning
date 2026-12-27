@@ -26,4 +26,6 @@ enum class ServerCheck { IDLE, CHECKING, UNREACHABLE, INSECURE }
 sealed interface ServerModeError : Error {
     /** [insecure]: it answered, but couldn't be verified. */
     data class Unreachable(val serverUrl: String, val insecure: Boolean = false) : ServerModeError
+
+    data object NotAServerModeCommand : ServerModeError
 }

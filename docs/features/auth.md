@@ -284,7 +284,9 @@ issues a new certificate for the same key, like a production renewal: the pins s
 - **`feature-auth`**:
   - `ServerModeUseCasesTest`: the gate from question to sign in to the app; an unreachable server leaves the mode
     unset; switching to no server signs out first, and waits for a session that is still loading; a check cut short
-    by a closed screen resets "checking"; the assistant command and its answers.
+    by a closed screen resets "checking"; the assistant command: `Progress`, then the switch (or "already") worded
+    as the answer, or `Failed` with its error (unreachable, unverified, not a server-mode command, unexpected), and
+    the wording of each failure.
   - `AuthUseCasesTest`: staging before the session starts, validation before any network call, the device id, the
     offer rule, turning fingerprint sign-in off and on.
   - `LoginViewModelTest`: the offer before the session starts, enrollment saving the password, declining, a cancelled
@@ -296,7 +298,8 @@ issues a new certificate for the same key, like a production renewal: the pins s
     password and asks for re-enrollment, changes nothing on a wrong current password, and checks the new one's length
     first; the re-enrollment saves the new password; deleting signs out and deletes fingerprint sign-in, and a wrong
     password or no connection changes nothing. The settings ViewModel: errors on the right field, the prompt after a
-    change, a cancelled prompt, and deletion ending the session.
+    change, a cancelled prompt, deletion ending the session, and the assistant's mode switch (busy while it runs, its
+    answer or failure reported).
   - `AuthRemoteRepositoryImplTest` (MockWebServer): the wire format, error codes, and the `Idempotency-Key` header.
   - Compose (Robolectric): the screens, the fingerprint button and offer, `ServerModeDialog`, the settings section.
   - The biometric tests use a `FakeBiometricStore`. The Keystore and the system prompt need a device.

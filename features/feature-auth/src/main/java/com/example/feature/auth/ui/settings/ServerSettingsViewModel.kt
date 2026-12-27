@@ -7,8 +7,10 @@ import com.example.auth.mode.AppMode
 import com.example.auth.model.AuthError
 import com.example.domain.Error
 import com.example.domain.assistant.AppDestination
+import com.example.domain.assistant.AssistantCommand
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.auth.R
+import com.example.feature.auth.assistant.serverModeFailure
 import com.example.feature.auth.model.domain.ServerModeError
 import com.example.feature.auth.model.domain.ServerSettingsAction
 import com.example.feature.auth.model.domain.ServerSettingsDialog
@@ -30,9 +32,9 @@ import com.example.presentation.biometric.BiometricPromptResult
 import com.example.presentation.model.UiText
 import com.example.shared.lib.assistant.ObserveAssistantCommandsUseCase
 import com.example.shared.lib.assistant.ReportAssistantOutcomeUseCase
-import com.example.shared.lib.awaitOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +42,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -73,23 +74,18 @@ class ServerSettingsViewModel @Inject constructor(
     init {
         observeSettingsUseCase(Unit)
             .onEach { output ->
-                if (output is UseCaseOutputWithStatus.Success) _state.update { it.copy(settings = output.result) }
+                if (output is UseCaseOutputWithStatus.Success) {
+                    _state.update { it.copy(settings = output.result) }
+                }
             }
             .launchIn(viewModelScope)
         // Settings holds one slot for assistant commands; this section takes the server mode ones.
         observeAssistantCommandsUseCase(AppDestination.SETTINGS)
-            .onEach { command ->
-                viewModelScope.launch {
-                    reportAssistantOutcomeUseCase(
-                        handleServerModeCommandUseCase(command)
-                    )
-                }
-            }
+            .onEach { command -> handleServerModeCommand(command) }
             .launchIn(viewModelScope)
     }
 
     fun onAction(action: ServerSettingsAction) {
-        // The prompt's answer comes while the section is busy saving: it is what it waits for.
         if (action is ServerSettingsAction.OnBiometricResult) return onBiometricResult(action.result)
         if (_state.value.isBusy) return
         when (action) {
@@ -105,9 +101,10 @@ class ServerSettingsViewModel @Inject constructor(
                     }
                 }
 
-            is ServerSettingsAction.OnBiometricChange -> run(UiText.StringResource(R.string.settings_biometric_failed)) {
-                setBiometricSignInUseCase(action.enabled).awaitOutcome()
-            }
+            is ServerSettingsAction.OnBiometricChange -> run(
+                work = setBiometricSignInUseCase(action.enabled),
+                fallback = UiText.StringResource(R.string.settings_biometric_failed),
+            )
 
             is ServerSettingsAction.OnSignOutClick ->
                 _state.update {
@@ -118,23 +115,29 @@ class ServerSettingsViewModel @Inject constructor(
                 }
 
             ServerSettingsAction.OnDialogDismiss -> _state.update {
-                // A request on its way can't be called back: the dialog stays until it answers.
                 if (it.dialog.isSubmitting()) it else it.copy(dialog = null)
             }
 
             ServerSettingsAction.OnDialogConfirm -> when (val dialog = _state.value.dialog) {
                 ServerSettingsDialog.ConfirmUseLocal -> switchMode(AppMode.LOCAL)
-                is ServerSettingsDialog.ConfirmSignOut -> run(null) {
-                    signOutAccountUseCase(dialog.everywhere).awaitOutcome()
-                }
+                is ServerSettingsDialog.ConfirmSignOut -> run(work = signOutAccountUseCase(dialog.everywhere))
 
-                is ServerSettingsDialog.ChangePassword -> if (dialog.canSubmit) changePassword(dialog)
+                is ServerSettingsDialog.ChangePassword -> if (dialog.canSubmit) changePassword(
+                    dialog
+                )
+
                 is ServerSettingsDialog.DeleteAccount -> if (dialog.canSubmit) deleteAccount(dialog)
                 null -> Unit
             }
 
             ServerSettingsAction.OnChangePasswordClick ->
-                _state.update { it.copy(dialog = ServerSettingsDialog.ChangePassword(), message = null, notice = null) }
+                _state.update {
+                    it.copy(
+                        dialog = ServerSettingsDialog.ChangePassword(),
+                        message = null,
+                        notice = null
+                    )
+                }
 
             is ServerSettingsAction.OnCurrentPasswordChange -> updateDialog<ServerSettingsDialog.ChangePassword> {
                 it.copy(currentPassword = action.value, currentError = null, formError = null)
@@ -145,7 +148,13 @@ class ServerSettingsViewModel @Inject constructor(
             }
 
             ServerSettingsAction.OnDeleteAccountClick ->
-                _state.update { it.copy(dialog = ServerSettingsDialog.DeleteAccount(), message = null, notice = null) }
+                _state.update {
+                    it.copy(
+                        dialog = ServerSettingsDialog.DeleteAccount(),
+                        message = null,
+                        notice = null
+                    )
+                }
 
             is ServerSettingsAction.OnDeletePasswordChange -> updateDialog<ServerSettingsDialog.DeleteAccount> {
                 it.copy(password = action.value, passwordError = null, formError = null)
@@ -155,85 +164,136 @@ class ServerSettingsViewModel @Inject constructor(
         }
     }
 
-    private fun changePassword(dialog: ServerSettingsDialog.ChangePassword) {
-        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true, formError = null)) }
-        viewModelScope.launch {
-            val input = ChangePasswordInput(dialog.currentPassword, dialog.newPassword)
-            when (val output = changePasswordUseCase(input).awaitOutcome()) {
-                is UseCaseOutputWithStatus.Success -> {
-                    _state.update {
-                        it.copy(dialog = null, notice = UiText.StringResource(R.string.settings_password_changed))
-                    }
-                    if (output.result.reEnrollBiometric) reEnroll(dialog.newPassword)
-                }
-
-                is UseCaseOutputWithStatus.Failed -> {
-                    val errors = output.error.toFormErrors(isRegistration = true)
-                    updateDialog<ServerSettingsDialog.ChangePassword> {
-                        // A wrong password is the current one; a too short one, the new one.
-                        val wrongCurrent = output.error == AuthError.WrongPassword
+    private fun handleServerModeCommand(command: AssistantCommand) {
+        handleServerModeCommandUseCase(command)
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> _state.update {
                         it.copy(
-                            isSubmitting = false,
-                            currentError = errors.password.takeIf { wrongCurrent },
-                            newError = errors.password.takeIf { !wrongCurrent },
-                            formError = errors.form,
+                            isBusy = true,
+                            message = null
                         )
                     }
-                }
 
-                else -> Unit
+                    is UseCaseOutputWithStatus.Success -> {
+                        _state.update { it.copy(isBusy = false) }
+                        reportAssistantOutcomeUseCase(output.result)
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> {
+                        _state.update { it.copy(isBusy = false) }
+                        reportAssistantOutcomeUseCase(command.serverModeFailure(output.error))
+                    }
+                }
             }
-        }
+            .launchIn(viewModelScope)
+    }
+
+    private fun changePassword(dialog: ServerSettingsDialog.ChangePassword) {
+        changePasswordUseCase(ChangePasswordInput(dialog.currentPassword, dialog.newPassword))
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> updateDialog<ServerSettingsDialog.ChangePassword> {
+                        it.copy(isSubmitting = true, formError = null)
+                    }
+
+                    is UseCaseOutputWithStatus.Success -> {
+                        _state.update {
+                            it.copy(
+                                dialog = null,
+                                notice = UiText.StringResource(R.string.settings_password_changed)
+                            )
+                        }
+                        if (output.result.reEnrollBiometric) reEnroll(dialog.newPassword)
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> {
+                        val errors = output.error.toFormErrors(isRegistration = true)
+                        val wrongCurrent = output.error == AuthError.WrongPassword
+                        updateDialog<ServerSettingsDialog.ChangePassword> {
+                            it.copy(
+                                isSubmitting = false,
+                                currentError = errors.password.takeIf { wrongCurrent },
+                                newError = errors.password.takeIf { !wrongCurrent },
+                                formError = errors.form,
+                            )
+                        }
+                    }
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     /** Fingerprint sign-in was on: ask for the fingerprint to save the new password, so it stays on. */
-    private suspend fun reEnroll(newPassword: String) {
-        val output = prepareBiometricEnrollmentUseCase(Unit).awaitOutcome()
-        if (output !is UseCaseOutputWithStatus.Success) {
-            _state.update { it.copy(notice = UiText.StringResource(R.string.settings_password_changed_biometric_off)) }
-            return
-        }
-        reEnrollment = output.result to newPassword
-        _state.update { it.copy(isBusy = true) }
-        _events.send(ServerSettingsEvent.ShowBiometricPrompt(output.result.cipher))
+    private fun reEnroll(newPassword: String) {
+        prepareBiometricEnrollmentUseCase(Unit)
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> _state.update { it.copy(isBusy = true) }
+                    is UseCaseOutputWithStatus.Success -> {
+                        // Busy until the prompt answers (onBiometricResult).
+                        reEnrollment = output.result to newPassword
+                        _events.send(ServerSettingsEvent.ShowBiometricPrompt(output.result.cipher))
+                    }
+
+                    is UseCaseOutputWithStatus.Failed -> showReEnrolled(saved = false)
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun onBiometricResult(result: BiometricPromptResult) {
         val (challenge, password) = reEnrollment ?: return
         reEnrollment = null
-        viewModelScope.launch {
-            val saved = result == BiometricPromptResult.SUCCEEDED &&
-                saveBiometricPasswordUseCase(SaveBiometricPasswordInput(challenge, password)).awaitOutcome() is
-                    UseCaseOutputWithStatus.Success
-            _state.update {
-                it.copy(
-                    isBusy = false,
-                    notice = UiText.StringResource(
-                        if (saved) R.string.settings_password_changed else R.string.settings_password_changed_biometric_off
-                    ),
-                )
+        if (result != BiometricPromptResult.SUCCEEDED) return showReEnrolled(saved = false)
+        saveBiometricPasswordUseCase(SaveBiometricPasswordInput(challenge, password))
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> Unit // already busy since the prompt opened
+                    is UseCaseOutputWithStatus.Success -> showReEnrolled(saved = true)
+                    is UseCaseOutputWithStatus.Failed -> showReEnrolled(saved = false)
+                }
             }
-        }
+            .launchIn(viewModelScope)
+    }
+
+    private fun showReEnrolled(saved: Boolean) = _state.update {
+        it.copy(
+            isBusy = false,
+            notice = UiText.StringResource(
+                if (saved) R.string.settings_password_changed else R.string.settings_password_changed_biometric_off
+            ),
+        )
     }
 
     private fun deleteAccount(dialog: ServerSettingsDialog.DeleteAccount) {
-        _state.update { it.copy(dialog = dialog.copy(isSubmitting = true, formError = null)) }
-        viewModelScope.launch {
-            // On success the session ends and the app goes back to sign in; this section is gone with it.
-            val output = deleteAccountUseCase(dialog.password).awaitOutcome()
-            if (output is UseCaseOutputWithStatus.Failed) {
-                val errors = output.error.toFormErrors(isRegistration = false)
-                updateDialog<ServerSettingsDialog.DeleteAccount> {
-                    it.copy(isSubmitting = false, passwordError = errors.password, formError = errors.form)
+        deleteAccountUseCase(dialog.password)
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Progress -> updateDialog<ServerSettingsDialog.DeleteAccount> {
+                        it.copy(isSubmitting = true, formError = null)
+                    }
+                    // The session ends and the app goes back to sign in; this section is gone with it.
+                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(dialog = null) }
+                    is UseCaseOutputWithStatus.Failed -> {
+                        val errors = output.error.toFormErrors(isRegistration = false)
+                        updateDialog<ServerSettingsDialog.DeleteAccount> {
+                            it.copy(
+                                isSubmitting = false,
+                                passwordError = errors.password,
+                                formError = errors.form
+                            )
+                        }
+                    }
                 }
-            } else {
-                _state.update { it.copy(dialog = null) }
             }
-        }
+            .launchIn(viewModelScope)
     }
 
     private inline fun <reified D : ServerSettingsDialog> updateDialog(crossinline change: (D) -> D) =
-        _state.update { state -> (state.dialog as? D)?.let { state.copy(dialog = change(it)) } ?: state }
+        _state.update { state ->
+            (state.dialog as? D)?.let { state.copy(dialog = change(it)) } ?: state
+        }
 
     private fun ServerSettingsDialog?.isSubmitting() = when (this) {
         is ServerSettingsDialog.ChangePassword -> isSubmitting
@@ -241,19 +301,23 @@ class ServerSettingsViewModel @Inject constructor(
         else -> false
     }
 
-    private fun switchMode(mode: AppMode) = run(null) {
-        setServerModeUseCase(mode).awaitOutcome()
-    }
+    private fun switchMode(mode: AppMode) = run(work = setServerModeUseCase(mode))
 
-    private fun run(fallback: UiText?, block: suspend () -> UseCaseOutputWithStatus<*>) {
-        _state.update { it.copy(isBusy = true, dialog = null, message = null, notice = null) }
-        viewModelScope.launch {
-            val output = block()
-            val message = (output as? UseCaseOutputWithStatus.Failed)?.let {
-                fallback ?: it.error.toMessage()
+    /**
+     * Runs a settings change that closes any dialog: busy while it runs, then the failure's message ([fallback], or
+     * one for its error).
+     */
+    private fun run(work: Flow<UseCaseOutputWithStatus<*>>, fallback: UiText? = null) {
+        _state.update { it.copy(dialog = null, message = null, notice = null) }
+        work.onEach { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> _state.update { it.copy(isBusy = true) }
+                is UseCaseOutputWithStatus.Success -> _state.update { it.copy(isBusy = false) }
+                is UseCaseOutputWithStatus.Failed -> _state.update {
+                    it.copy(isBusy = false, message = fallback ?: output.error.toMessage())
+                }
             }
-            _state.update { it.copy(isBusy = false, message = message) }
-        }
+        }.launchIn(viewModelScope)
     }
 
     private fun Error.toMessage(): UiText? = when (this) {

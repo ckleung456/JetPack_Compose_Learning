@@ -1,6 +1,16 @@
 package com.example.feature.auth.usecase
 
 import com.example.auth.biometric.BiometricChallenge
+import com.example.auth.mode.AppMode
+import com.example.domain.assistant.AppDestination
+import com.example.domain.assistant.AssistantCommand
+import com.example.domain.assistant.AssistantMessage
+import com.example.domain.assistant.AssistantOutcomeStatus
+import com.example.feature.auth.api.AuthRequest
+import com.example.feature.auth.api.ServerModeChoice
+import com.example.feature.auth.module.network.ServerHealthRepository
+import com.example.feature.auth.module.network.ServerReachability
+import kotlinx.coroutines.CompletableDeferred
 import com.example.auth.model.AuthError
 import com.example.auth.model.AuthField
 import com.example.auth.model.SessionState
@@ -142,9 +152,11 @@ class AccountSecurityTest {
 
     // The settings ViewModel
 
-    private fun TestScope.viewModel(graph: AuthTestGraph): ServerSettingsViewModel {
-        val bus = AssistantCommandBus()
-        val setMode = graph.setServerMode()
+    private fun TestScope.viewModel(
+        graph: AuthTestGraph,
+        bus: AssistantCommandBus = AssistantCommandBus(),
+        setMode: SetServerModeUseCase = graph.setServerMode(),
+    ): ServerSettingsViewModel {
         return ServerSettingsViewModel(
             observeSettingsUseCase = ObserveServerSettingsUseCase(graph.modes, graph.sessions, graph.biometrics, graph.health),
             observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(bus),
@@ -269,5 +281,70 @@ class AccountSecurityTest {
 
         assertNull(vm.state.value.dialog)
         assertEquals(SessionState.SignedOut, graph.sessions.state.first())
+    }
+
+    // The assistant's server-mode command, handled output by output
+
+    private val toServer = AuthRequest.SetServerMode(ServerModeChoice.SERVER).toCommand()
+
+    @Test
+    fun `the assistant's switch shows busy while it runs, then reports the answer`() = runTest {
+        val graph = AuthTestGraph(backgroundScope)
+        graph.modes.setMode(AppMode.LOCAL)
+        val answer = CompletableDeferred<ServerReachability>()
+        val slowHealth = object : ServerHealthRepository {
+            override val serverUrl = graph.health.serverUrl
+            override suspend fun check() = answer.await()
+        }
+        val bus = AssistantCommandBus()
+        val vm = viewModel(
+            graph, bus,
+            SetServerModeUseCase(graph.modes, graph.sessions, graph.account, graph.checks, slowHealth),
+        )
+
+        bus.outcomes.test {
+            bus.dispatch(toServer)
+            assertTrue(vm.state.value.isBusy)
+
+            answer.complete(ServerReachability.REACHABLE)
+            val outcome = awaitItem()
+            assertEquals(AssistantOutcomeStatus.SUCCESS, outcome.status)
+            assertEquals(AssistantMessage.Resource(R.string.assistant_server_mode_server), outcome.message)
+        }
+        assertEquals(false, vm.state.value.isBusy)
+        assertEquals(AppMode.SERVER, graph.modes.current())
+    }
+
+    @Test
+    fun `an assistant switch that fails reports why and leaves the section usable`() = runTest {
+        val graph = AuthTestGraph(backgroundScope)
+        graph.modes.setMode(AppMode.LOCAL)
+        graph.health.insecure = true
+        val bus = AssistantCommandBus()
+        val vm = viewModel(graph, bus)
+
+        bus.outcomes.test {
+            bus.dispatch(toServer)
+            val outcome = awaitItem()
+            assertEquals(AssistantOutcomeStatus.FAILED, outcome.status)
+            assertEquals(
+                AssistantMessage.Resource(R.string.assistant_server_mode_insecure, listOf(graph.health.serverUrl)),
+                outcome.message
+            )
+        }
+        assertEquals(false, vm.state.value.isBusy)
+        assertEquals(AppMode.LOCAL, graph.modes.current())
+    }
+
+    @Test
+    fun `an assistant command that isn't about the server mode is answered as invalid`() = runTest {
+        val graph = AuthTestGraph(backgroundScope)
+        val bus = AssistantCommandBus()
+        viewModel(graph, bus)
+
+        bus.outcomes.test {
+            bus.dispatch(AssistantCommand("set_server_mode", AppDestination.SETTINGS, mapOf("mode" to "sometimes")))
+            assertEquals(AssistantOutcomeStatus.INVALID_ARGUMENT, awaitItem().status)
+        }
     }
 }

@@ -81,8 +81,10 @@ class BusinessesViewModel @Inject constructor(
     companion object {
         private const val TAG = "BusinessesViewModel"
         private const val SEARCH_DEBOUNCE_MILLIS = 300L
+
         /** How long an assistant command that needs the list waits for it to load. */
         internal const val ASSISTANT_LOAD_WAIT_MILLIS = 12_000L
+
         /** How many names a find reply lists before "…"; the count covers the rest. */
         internal const val FIND_REPLY_MAX_NAMES = 5
         private const val ARGUMENT_ADDRESS = "$TAG.address"
@@ -123,19 +125,22 @@ class BusinessesViewModel @Inject constructor(
     }
 
     fun onAction(action: BusinessListAction) {
-        when(action) {
+        when (action) {
             is BusinessListAction.OnBusinessSelected -> sendEvent(
                 BusinessListEvent.NavigateToDetail(id = action.id)
             )
+
             is BusinessListAction.ShowSnackbar -> sendEvent(
                 BusinessListEvent.ShowSnackbar(
                     message = action.message,
                     messageId = action.messageId
                 )
             )
+
             is BusinessListAction.OnFilterSelect -> _uiState.update {
                 it.copy(filter = action.filter)
             }
+
             is BusinessListAction.OnRefresh -> loadBusinesses(isRefreshing = true)
             is BusinessListAction.OnRetry -> loadBusinesses(isRefreshing = false)
             is BusinessListAction.OnSearchQueryUpdate -> updateSearchQuery(query = action.query)
@@ -143,11 +148,17 @@ class BusinessesViewModel @Inject constructor(
             BusinessListAction.OnAddressClick -> showDialog(dialogUi = AddressDialogUi.ChooseSource)
             BusinessListAction.OnAddressConfirm -> onAddressConfirm()
             is BusinessListAction.OnAddressTextChange -> onAddressChange(address = action.address)
-            BusinessListAction.OnChooseEnterAddress -> showDialog(dialogUi = AddressDialogUi.EnterAddress(address = _uiState.value.address))
+            BusinessListAction.OnChooseEnterAddress -> showDialog(
+                dialogUi = AddressDialogUi.EnterAddress(
+                    address = _uiState.value.address
+                )
+            )
+
             BusinessListAction.OnChooseUseLocation -> {
                 showDialog(dialogUi = AddressDialogUi.Hidden)
                 sendEvent(event = BusinessListEvent.RequestLocationPermission)
             }
+
             BusinessListAction.OnDialogDismiss -> showDialog(dialogUi = AddressDialogUi.Hidden)
             is BusinessListAction.OnBusinessLikeClick -> onBusinessLikeClick(businessId = action.businessUi.id)
         }
@@ -158,10 +169,13 @@ class BusinessesViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             searchPizzaAndBeerUseCase(input = address).collect { output ->
-                when(output) {
+                when (output) {
                     is UseCaseOutputWithStatus.Progress -> onLoadStarted(isRefreshing = isRefreshing)
                     is UseCaseOutputWithStatus.Success -> onLoadSucceeded(result = output.result)
-                    is UseCaseOutputWithStatus.Failed -> onLoadFailed(error = output.error, isRefreshing)
+                    is UseCaseOutputWithStatus.Failed -> onLoadFailed(
+                        error = output.error,
+                        isRefreshing
+                    )
                 }
             }
         }
@@ -189,6 +203,7 @@ class BusinessesViewModel @Inject constructor(
                     is UseCaseOutputWithStatus.Progress -> _uiState.update {
                         it.copy(isLocatingAddress = true)
                     }
+
                     is UseCaseOutputWithStatus.Success -> updateAddress(address = output.result)
                     is UseCaseOutputWithStatus.Failed -> onLocateFailed(error = output.error)
                 }
@@ -207,7 +222,8 @@ class BusinessesViewModel @Inject constructor(
     }
 
     private fun onAddressConfirm() {
-        val address = (_uiState.value.addressDialogUi as? AddressDialogUi.EnterAddress)?.address?.trim()
+        val address =
+            (_uiState.value.addressDialogUi as? AddressDialogUi.EnterAddress)?.address?.trim()
         if (address.isNullOrBlank()) return
         showDialog(AddressDialogUi.Hidden)
         updateAddress(address = address)
@@ -236,7 +252,7 @@ class BusinessesViewModel @Inject constructor(
         nearByBusinesses.value = result
         hasLoaded = true
         result.failedCategories.forEach { category ->
-            val message = when(category) {
+            val message = when (category) {
                 BusinessCategory.PIZZA -> R.string.partial_failure_pizza
                 BusinessCategory.BEER -> R.string.partial_failure_beer
             }
@@ -293,6 +309,7 @@ class BusinessesViewModel @Inject constructor(
                 sendEvent(BusinessListEvent.ShowLocationPermissionDenied)
                 return
             }
+
             LocationError.LOCATION_DISABLED -> R.string.location_error_disabled
             LocationError.UNAVAILABLE -> R.string.location_error_unavailable
             LocationError.GEOCODER_FAILED -> R.string.location_error_geocoder
@@ -315,11 +332,12 @@ class BusinessesViewModel @Inject constructor(
     }
 
     private fun onSectionsOutput(output: UseCaseOutputWithStatus<ImmutableList<BusinessSectionUi>>) {
-        when(output) {
+        when (output) {
             is UseCaseOutputWithStatus.Progress -> Unit
             is UseCaseOutputWithStatus.Success -> _uiState.update {
                 it.copy(content = UIState.Success(data = output.result))
             }
+
             is UseCaseOutputWithStatus.Failed -> _uiState.update {
                 it.copy(content = output.error.toUiError())
             }
@@ -335,68 +353,91 @@ class BusinessesViewModel @Inject constructor(
             .launchIn(viewModelScope)
     }
 
-    private suspend fun handleAssistantCommand(command: AssistantCommand): AssistantOutcome = with(command) {
-        val request = BusinessRequest.from(command) ?: return outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
-        when (request) {
-            is BusinessRequest.Find -> find(command = command, request = request)
-            is BusinessRequest.Search -> {
-                onAction(BusinessListAction.OnFilterSelect(BusinessFilter.ALL))
-                onAction(BusinessListAction.OnSearchQueryUpdate(request.query))
-                success(R.string.assistant_business_searched, request.query)
-            }
-            is BusinessRequest.Filter -> {
-                val message = when (request.category) {
-                    BusinessCategoryChoice.ALL -> R.string.assistant_business_filtered_all
-                    BusinessCategoryChoice.PIZZA -> R.string.assistant_business_filtered_pizza
-                    BusinessCategoryChoice.BEER -> R.string.assistant_business_filtered_beer
+    private suspend fun handleAssistantCommand(command: AssistantCommand): AssistantOutcome =
+        with(command) {
+            val request = BusinessRequest.from(command)
+                ?: return outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
+            when (request) {
+                is BusinessRequest.Find -> find(command = command, request = request)
+                is BusinessRequest.Search -> {
+                    onAction(BusinessListAction.OnFilterSelect(BusinessFilter.ALL))
+                    onAction(BusinessListAction.OnSearchQueryUpdate(request.query))
+                    success(R.string.assistant_business_searched, request.query)
                 }
-                onAction(BusinessListAction.OnFilterSelect(request.category.toFilter()))
-                success(message)
-            }
-            is BusinessRequest.SetAddress -> {
-                showDialog(AddressDialogUi.Hidden)
-                updateAddress(address = request.address)
-                success(R.string.assistant_business_address_set, request.address)
-            }
-            BusinessRequest.UseCurrentLocation -> {
-                onAction(BusinessListAction.OnChooseUseLocation)
-                success(R.string.assistant_business_locating)
-            }
-            BusinessRequest.Refresh -> {
-                onAction(BusinessListAction.OnRefresh)
-                success(R.string.assistant_business_refreshing)
-            }
-            is BusinessRequest.Open, is BusinessRequest.SetLiked -> {
-                val name = if (request is BusinessRequest.Open) request.name else (request as BusinessRequest.SetLiked).name
-                val businesses = awaitBusinesses()
-                    ?: return outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_business_load_failed)
-                val found = FuzzyMatcher.find(name, (businesses.pizza + businesses.beer).distinctBy { it.id }) { listOf(it.name) }
-                val match = found.match ?: return if (found.alternatives.isEmpty()) {
-                    outcome(AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_business_not_found, name)
-                } else {
-                    outcome(
-                        AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_business_not_found_suggest,
-                        name, found.alternatives.joinToString(" / ") { it.name }
-                    )
+
+                is BusinessRequest.Filter -> {
+                    val message = when (request.category) {
+                        BusinessCategoryChoice.ALL -> R.string.assistant_business_filtered_all
+                        BusinessCategoryChoice.PIZZA -> R.string.assistant_business_filtered_pizza
+                        BusinessCategoryChoice.BEER -> R.string.assistant_business_filtered_beer
+                    }
+                    onAction(BusinessListAction.OnFilterSelect(request.category.toFilter()))
+                    success(message)
                 }
-                if (request is BusinessRequest.SetLiked) {
-                    setLiked(command, match, request.liked)
-                } else {
-                    onAction(BusinessListAction.OnBusinessSelected(match.id))
-                    success(R.string.assistant_business_opened, match.name)
+
+                is BusinessRequest.SetAddress -> {
+                    showDialog(AddressDialogUi.Hidden)
+                    updateAddress(address = request.address)
+                    success(R.string.assistant_business_address_set, request.address)
+                }
+
+                BusinessRequest.UseCurrentLocation -> {
+                    onAction(BusinessListAction.OnChooseUseLocation)
+                    success(R.string.assistant_business_locating)
+                }
+
+                BusinessRequest.Refresh -> {
+                    onAction(BusinessListAction.OnRefresh)
+                    success(R.string.assistant_business_refreshing)
+                }
+
+                is BusinessRequest.Open, is BusinessRequest.SetLiked -> {
+                    val name =
+                        if (request is BusinessRequest.Open) request.name else (request as BusinessRequest.SetLiked).name
+                    val businesses = awaitBusinesses()
+                        ?: return outcome(
+                            AssistantOutcomeStatus.FAILED,
+                            R.string.assistant_business_load_failed
+                        )
+                    val found = FuzzyMatcher.find(
+                        name,
+                        (businesses.pizza + businesses.beer).distinctBy { it.id }) { listOf(it.name) }
+                    val match = found.match ?: return if (found.alternatives.isEmpty()) {
+                        outcome(
+                            AssistantOutcomeStatus.NOT_FOUND,
+                            R.string.assistant_business_not_found,
+                            name
+                        )
+                    } else {
+                        outcome(
+                            AssistantOutcomeStatus.NOT_FOUND,
+                            R.string.assistant_business_not_found_suggest,
+                            name,
+                            found.alternatives.joinToString(" / ") { it.name }
+                        )
+                    }
+                    if (request is BusinessRequest.SetLiked) {
+                        setLiked(command, match, request.liked)
+                    } else {
+                        onAction(BusinessListAction.OnBusinessSelected(match.id))
+                        success(R.string.assistant_business_opened, match.name)
+                    }
                 }
             }
         }
-    }
 
     /**
      * Moves the search to the requested address (reloading only if it changed), applies the category and name, waits
      * for the list, and reports the matches the screen now shows.
      */
-    private suspend fun find(command: AssistantCommand, request: BusinessRequest.Find): AssistantOutcome {
+    private suspend fun find(
+        command: AssistantCommand,
+        request: BusinessRequest.Find
+    ): AssistantOutcome {
         showDialog(AddressDialogUi.Hidden)
         if (request.address != _uiState.value.address) {
-            nearByBusinesses.value = null // so the wait below is for the new address, not the old list
+            nearByBusinesses.value =
+                null // so the wait below is for the new address, not the old list
             updateAddress(address = request.address)
         }
         val filter = request.category.toFilter()
@@ -404,26 +445,45 @@ class BusinessesViewModel @Inject constructor(
         onAction(BusinessListAction.OnSearchQueryUpdate(request.query))
 
         val businesses = awaitBusinesses()
-            ?: return command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_business_load_failed)
+            ?: return command.outcome(
+                AssistantOutcomeStatus.FAILED,
+                R.string.assistant_business_load_failed
+            )
         val input = BuildBusinessSectionsInput(
             businesses = businesses,
             filter = filter,
             searchQuery = request.query
         )
-        val sections = buildBusinessSectionsUseCase(input = input).first { it !is UseCaseOutputWithStatus.Progress }
-        val matches = (sections as? UseCaseOutputWithStatus.Success)?.result.orEmpty()
-            .flatMap { it.businesses }
-            .distinctBy { it.id }
-        if (matches.isEmpty()) return command.success(R.string.assistant_business_found_none, request.address)
+        var matches = emptyList<BusinessUi>()
+        buildBusinessSectionsUseCase(input = input).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit
+                is UseCaseOutputWithStatus.Success ->
+                    matches = output.result.flatMap { it.businesses }.distinctBy { it.id }
+
+                is UseCaseOutputWithStatus.Failed -> matches =
+                    emptyList() // answered as "none found"
+            }
+        }
+        if (matches.isEmpty()) return command.success(
+            R.string.assistant_business_found_none,
+            request.address
+        )
 
         val names = matches.take(FIND_REPLY_MAX_NAMES).joinToString(", ") { it.name } +
-            if (matches.size > FIND_REPLY_MAX_NAMES) ", …" else ""
+                if (matches.size > FIND_REPLY_MAX_NAMES) ", …" else ""
         val message = when (request.category) {
             BusinessCategoryChoice.ALL -> if (request.query.isBlank()) R.string.assistant_business_found_all else R.string.assistant_business_found_all_query
             BusinessCategoryChoice.PIZZA -> if (request.query.isBlank()) R.string.assistant_business_found_pizza else R.string.assistant_business_found_pizza_query
             BusinessCategoryChoice.BEER -> if (request.query.isBlank()) R.string.assistant_business_found_beer else R.string.assistant_business_found_beer_query
         }
-        return command.success(message, matches.size.toString(), request.address, names, request.query)
+        return command.success(
+            message,
+            matches.size.toString(),
+            request.address,
+            names,
+            request.query
+        )
     }
 
     /** The screen's own filter for an API category; the two stay separate types. */
@@ -434,19 +494,30 @@ class BusinessesViewModel @Inject constructor(
     }
 
     /** Toggles only when the like status differs from [liked], so "like X" twice keeps X liked. */
-    private suspend fun setLiked(command: AssistantCommand, business: BusinessUi, liked: Boolean): AssistantOutcome {
+    private suspend fun setLiked(
+        command: AssistantCommand,
+        business: BusinessUi,
+        liked: Boolean
+    ): AssistantOutcome {
         val isLiked = business.id in observeLikedBusinessIds().first()
         if (isLiked == liked) {
-            val already = if (liked) R.string.assistant_business_already_liked else R.string.assistant_business_already_unliked
+            val already =
+                if (liked) R.string.assistant_business_already_liked else R.string.assistant_business_already_unliked
             return command.success(already, business.name)
         }
-        val result = toggleBusinessLikeUseCase(input = business.id).first { it !is UseCaseOutputWithStatus.Progress }
-        return if (result is UseCaseOutputWithStatus.Success) {
-            val done = if (result.result) R.string.assistant_business_liked else R.string.assistant_business_unliked
-            command.success(done, business.name)
-        } else {
-            command.outcome(AssistantOutcomeStatus.FAILED)
+        var outcome = command.outcome(AssistantOutcomeStatus.FAILED)
+        toggleBusinessLikeUseCase(input = business.id).collect { output ->
+            outcome = when (output) {
+                is UseCaseOutputWithStatus.Progress -> outcome
+                is UseCaseOutputWithStatus.Success -> command.success(
+                    if (output.result) R.string.assistant_business_liked else R.string.assistant_business_unliked,
+                    business.name
+                )
+
+                is UseCaseOutputWithStatus.Failed -> command.outcome(AssistantOutcomeStatus.FAILED)
+            }
         }
+        return outcome
     }
 
     /** The loaded businesses, starting a load if none is running; `null` if loading fails or takes too long. */

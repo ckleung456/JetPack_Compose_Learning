@@ -4,6 +4,9 @@ import com.example.domain.Error
 import javax.crypto.Cipher
 
 sealed interface BiometricEnrollmentStep {
+    /** A step is running (preparing the key, activating the session): keep the form busy. */
+    data object Working : BiometricEnrollmentStep
+
     /** Ask "Enable fingerprint sign-in?". */
     data object Offer : BiometricEnrollmentStep
 
