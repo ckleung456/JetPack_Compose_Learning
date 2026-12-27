@@ -8,7 +8,9 @@ console.log(`Modes: db=${db} redis=${redis} jwt=${jwt} push=${push} auth=${confi
 if (config.yelpApiKey === undefined) console.log("Yelp: no YELP_API_KEY; clients use their built-in key");
 
 await relay.app.listen({ port: config.port, host: "0.0.0.0" });
-console.log(`chat-relay listening on :${config.port} (REST /v1, WebSocket /ws)`);
+const scheme = relay.tls ? "https" : "http";
+const behindProxy = !relay.tls && config.trustProxy ? ", TLS at the proxy" : "";
+console.log(`chat-relay listening on ${scheme}://0.0.0.0:${config.port}${behindProxy} (REST /v1, WebSocket /ws)`);
 
 let closing = false;
 const shutdown = async () => {

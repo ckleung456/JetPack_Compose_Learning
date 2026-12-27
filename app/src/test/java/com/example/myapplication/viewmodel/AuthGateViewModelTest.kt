@@ -1,5 +1,6 @@
 package com.example.myapplication.viewmodel
 
+import com.example.feature.auth.module.network.ServerReachability
 import com.example.auth.mode.AppMode
 import com.example.auth.mode.ServerModeRepository
 import com.example.auth.model.AuthError
@@ -119,6 +120,17 @@ class AuthGateViewModelTest {
     }
 
     @Test
+    fun `a server that can't be verified says so, with retry or continue without`() = runTest {
+        health.insecure = true
+        val vm = viewModel()
+
+        vm.onAction(AppGateAction.OnUseServer)
+
+        assertEquals(AppGateState.AskServerMode(serverUrl, isChecking = false, isUnreachable = true, isInsecure = true), vm.state.value)
+        assertEquals(AppMode.UNSET, modes.state.value)
+    }
+
+    @Test
     fun `retry after starting the server signs in`() = runTest {
         health.reachable = false
         val vm = viewModel()
@@ -184,11 +196,17 @@ class AuthGateViewModelTest {
     private inner class FakeHealth : ServerHealthRepository {
         override val serverUrl = this@AuthGateViewModelTest.serverUrl
         var reachable = true
+        var insecure = false
         var answer: CompletableDeferred<Boolean>? = null
         var checks = 0
-        override suspend fun isReachable(): Boolean {
+        override suspend fun check(): ServerReachability {
             checks++
-            return answer?.await() ?: reachable
+            val reached = answer?.await() ?: reachable
+            return when {
+                insecure -> ServerReachability.INSECURE
+                reached -> ServerReachability.REACHABLE
+                else -> ServerReachability.UNREACHABLE
+            }
         }
     }
 }

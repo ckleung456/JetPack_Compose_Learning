@@ -42,6 +42,11 @@ sealed interface AuthError : DataError {
         override val message: String? = null
     }
 
+    data object InsecureConnection : AuthError {
+        override val kind = Kind.NETWORK
+        override val message: String? = null
+    }
+
     data class Server(val code: String, override val message: String?) : AuthError {
         override val kind = Kind.HTTP
     }

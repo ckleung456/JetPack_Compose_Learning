@@ -3,7 +3,7 @@ package com.example.feature.chat.model.di
 import com.example.auth.di.AuthenticatedClient
 import com.example.auth.mode.ModeChangeHook
 import com.example.auth.session.SignOutHook
-import com.example.feature.chat.BuildConfig
+import com.example.auth.server.ServerConfig
 import com.example.feature.chat.module.domain.ChatClock
 import com.example.feature.chat.module.domain.ChatRepository
 import com.example.feature.chat.module.domain.ChatRepositoryImpl
@@ -43,7 +43,6 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
-/** The chat's database DAO is provided by the app, which owns the Room database. */
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class ChatModule {
@@ -87,22 +86,27 @@ abstract class ChatModule {
     companion object {
         @Provides
         @Singleton
-        fun provideSocket(@AuthenticatedClient authenticated: OkHttpClient): ChatSocket {
+        fun provideSocket(
+            @AuthenticatedClient authenticated: OkHttpClient,
+            server: ServerConfig
+        ): ChatSocket {
             // The authenticated client adds the access token to the WebSocket upgrade request and refreshes it on a 401,
             // so the server knows who this is before the socket opens (protocol v2).
             val client = authenticated.newBuilder()
                 // Detects a dead connection (e.g. after a network switch) instead of waiting for TCP to time out.
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build()
-            return OkHttpChatSocket(client, BuildConfig.CHAT_RELAY_WS_URL)
+            return OkHttpChatSocket(client, server.webSocketUrl)
         }
 
-        /** REST joins and leaves for the background retry, with the account's token (refreshed on a 401). */
         @Provides
         @Singleton
-        fun provideMembershipApi(@AuthenticatedClient client: OkHttpClient): ChatMembershipApi =
+        fun provideMembershipApi(
+            @AuthenticatedClient client: OkHttpClient,
+            server: ServerConfig
+        ): ChatMembershipApi =
             Retrofit.Builder()
-                .baseUrl(BuildConfig.AUTH_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" })
+                .baseUrl(server.apiBaseUrl)
                 .client(client)
                 .addConverterFactory(GsonConverterFactory.create())
                 .build()

@@ -117,7 +117,7 @@ fun ChatRoomScreen(
                 .padding(padding)
                 .imePadding()
         ) {
-            if (!state.isOnline) OfflineBanner()
+            if (!state.isOnline) OfflineBanner(insecure = state.isInsecure)
             MessageList(messages = state, onAction = onAction, modifier = Modifier.weight(1f))
             InputRow(state = state, onAction = onAction)
         }

@@ -32,18 +32,31 @@ fun ServerModeDialog(
     onYes: () -> Unit,
     onNo: () -> Unit,
     modifier: Modifier = Modifier,
+    isInsecure: Boolean = false, // With isUnreachable: it answered but couldn't be verified (pinning or certificate check failed).
 ) {
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         title = {
-            Text(stringResource(if (isUnreachable) R.string.server_mode_unreachable_title else R.string.server_mode_title))
+            Text(
+                stringResource(
+                    when {
+                        isUnreachable && isInsecure -> R.string.server_mode_insecure_title
+                        isUnreachable -> R.string.server_mode_unreachable_title
+                        else -> R.string.server_mode_title
+                    }
+                )
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     stringResource(
-                        if (isUnreachable) R.string.server_mode_unreachable_message else R.string.server_mode_message,
+                        when {
+                            isUnreachable && isInsecure -> R.string.server_mode_insecure_message
+                            isUnreachable -> R.string.server_mode_unreachable_message
+                            else -> R.string.server_mode_message
+                        },
                         serverUrl,
                     )
                 )

@@ -1,5 +1,8 @@
 import com.example.myapplication.buildlogic.JPUSH_ROBOLECTRIC_JVM_ARGS
+import com.example.myapplication.buildlogic.ServerEndpoints
 import com.example.myapplication.buildlogic.jpushManifestPlaceholders
+import com.example.myapplication.buildlogic.secureEndpointProblems
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -11,7 +14,12 @@ plugins {
 
 /** Optional push credentials from local.properties; blank when not set, which turns that push channel off. */
 val pushKeys = listOf(
-    "FIREBASE_APPLICATION_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "HMS_APP_ID", "JPUSH_APPKEY",
+    "FIREBASE_APPLICATION_ID",
+    "FIREBASE_API_KEY",
+    "FIREBASE_PROJECT_ID",
+    "FIREBASE_SENDER_ID",
+    "HMS_APP_ID",
+    "JPUSH_APPKEY",
 )
 
 val localProperties = Properties().apply {
@@ -19,7 +27,59 @@ val localProperties = Properties().apply {
     providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
         ?.let { load(it.reader()) }
 }
+
 fun localProperty(key: String): String = localProperties.getProperty(key)?.trim().orEmpty()
+
+val defaultProperties = Properties().apply {
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.defaults.properties")).asText.orNull
+        ?.let { load(it.reader()) }
+}
+
+/**
+ * A Gradle property (-PKEY=… or ORG_GRADLE_PROJECT_KEY, e.g. from CI secrets), else local.properties, else the
+ * committed local.defaults.properties, else [fallback].
+ */
+fun serverProperty(key: String, fallback: String = ""): String =
+    providers.gradleProperty(key).orNull?.trim().orEmpty()
+        .ifEmpty { localProperty(key) }
+        .ifEmpty { defaultProperties.getProperty(key)?.trim().orEmpty() }
+        .ifEmpty { fallback }
+
+/**
+ * The app's own server for each build type (see docs/features/auth.md, "TLS and certificate pinning"):
+ *
+ *   debug     the local server over plain HTTP (AUTH_API_BASE_URL, CHAT_RELAY_WS_URL); no pins
+ *   staging   https/wss with pins (STAGING_*); defaults to the local server on :8443 (npm run tls:dev)
+ *   release   https/wss with pins (RELEASE_*); no defaults: set them for a production build
+ *
+ * Staging and release must use TLS and carry at least two pins (the live key and a spare); packaging them fails
+ * otherwise. Unit tests of those variants don't need them.
+ */
+val serverEndpoints = mapOf(
+    "debug" to ServerEndpoints(
+        apiBaseUrl = serverProperty("AUTH_API_BASE_URL"),
+        webSocketUrl = serverProperty("CHAT_RELAY_WS_URL"),
+        pins = emptyList(),
+    ),
+    "staging" to ServerEndpoints(
+        apiBaseUrl = serverProperty("STAGING_API_BASE_URL", "https://10.0.2.2:8443/"),
+        webSocketUrl = serverProperty("STAGING_CHAT_RELAY_WS_URL", "wss://10.0.2.2:8443/ws"),
+        pins = serverProperty("STAGING_SERVER_PINS").split(',').map { it.trim() }
+            .filter { it.isNotEmpty() },
+    ),
+    "release" to ServerEndpoints(
+        apiBaseUrl = serverProperty("RELEASE_API_BASE_URL"),
+        webSocketUrl = serverProperty("RELEASE_CHAT_RELAY_WS_URL"),
+        pins = serverProperty("RELEASE_SERVER_PINS").split(',').map { it.trim() }
+            .filter { it.isNotEmpty() },
+    ),
+)
+
+fun com.android.build.api.dsl.ApplicationBuildType.serverFields(endpoints: ServerEndpoints) {
+    buildConfigField("String", "SERVER_API_BASE_URL", "\"${endpoints.apiBaseUrl}\"")
+    buildConfigField("String", "SERVER_WS_URL", "\"${endpoints.webSocketUrl}\"")
+    buildConfigField("String", "SERVER_PINS", "\"${endpoints.pins.joinToString(",")}\"")
+}
 
 android {
     namespace = "com.example.myapplication"
@@ -34,6 +94,22 @@ android {
         manifestPlaceholders["HMS_APP_ID"] = localProperty("HMS_APP_ID")
         // JPush and the Xiaomi/OPPO/vivo/Honor/Meizu push keys, entered exactly as their consoles show them.
         manifestPlaceholders += jpushManifestPlaceholders(::localProperty)
+        // No cleartext anywhere (res/xml/network_security_config.xml); debug allows it to the local machine only.
+        manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config"
+    }
+
+    buildTypes {
+        debug { serverFields(serverEndpoints.getValue("debug")) }
+        release { serverFields(serverEndpoints.getValue("release")) }
+        // A debuggable build that behaves like release on the network: TLS only, pinned. Libraries have no staging
+        // variant, so they use their debug one. Same application id as debug, so it replaces a debug install.
+        create("staging") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            serverFields(serverEndpoints.getValue("staging"))
+            // Generated below: TLS only, and trusts the local test CA (STAGING_CA_CERT) for the staging host.
+            manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_staging"
+        }
     }
 
     // Push credentials for PushConfig.
@@ -46,6 +122,115 @@ android {
 ksp {
     // Exported schemas give Room a history to write and test Migrations against.
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+/** Fails the build when a TLS build type's server isn't https/wss with at least two pins. */
+abstract class CheckServerEndpoints : DefaultTask() {
+    @get:Input
+    abstract val variantName: Property<String>
+    @get:Input
+    abstract val apiBaseUrl: Property<String>
+    @get:Input
+    abstract val webSocketUrl: Property<String>
+    @get:Input
+    abstract val pins: ListProperty<String>
+    @get:OutputFile
+    abstract val marker: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val problems = secureEndpointProblems(
+            ServerEndpoints(
+                apiBaseUrl.get(),
+                webSocketUrl.get(),
+                pins.get()
+            )
+        )
+        if (problems.isNotEmpty()) {
+            val prefix = variantName.get().uppercase()
+            throw GradleException(
+                "The ${variantName.get()} build must reach the server over TLS with pinned keys. Set " +
+                        "${prefix}_API_BASE_URL, ${prefix}_CHAT_RELAY_WS_URL and ${prefix}_SERVER_PINS in " +
+                        "local.properties (see docs/features/auth.md):\n" + problems.joinToString("\n") { "  - $it" }
+            )
+        }
+        marker.get().asFile.writeText("ok\n")
+    }
+}
+
+/**
+ * The staging network security config: no cleartext, and for the staging host, the system CAs plus the local test CA
+ * from STAGING_CA_CERT (written by `npm run tls:dev` in server/chat-relay) when it is set. Pinning is on top of this,
+ * in OkHttp: a certificate must chain to a trusted CA and carry a pinned key.
+ */
+abstract class StagingNetworkSecurityConfig : DefaultTask() {
+    @get:Input
+    abstract val host: Property<String>
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val caCert: RegularFileProperty
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val out = outputDir.get().asFile.apply { deleteRecursively() }
+        val ca = caCert.orNull?.asFile
+        val trustAnchors = if (ca == null) "" else {
+            File(out, "raw").mkdirs()
+            ca.copyTo(File(out, "raw/staging_ca.pem"), overwrite = true)
+            """
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">${host.get()}</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/staging_ca" />
+        </trust-anchors>
+    </domain-config>"""
+        }
+        File(out, "xml").mkdirs()
+        File(out, "xml/network_security_config_staging.xml").writeText(
+            """<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated by :app:generateStagingNetworkSecurityConfig; see app/build.gradle.kts. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />$trustAnchors
+</network-security-config>
+"""
+        )
+    }
+}
+
+val stagingNetworkSecurityConfig =
+    tasks.register<StagingNetworkSecurityConfig>("generateStagingNetworkSecurityConfig") {
+        host = URI(serverEndpoints.getValue("staging").apiBaseUrl).host.orEmpty()
+        serverProperty("STAGING_CA_CERT").takeIf { it.isNotEmpty() }?.let { caCert = file(it) }
+        outputDir = layout.buildDirectory.dir("generated/res/stagingNetworkSecurityConfig")
+    }
+
+androidComponents {
+    onVariants(selector().withBuildType("staging")) { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(
+            stagingNetworkSecurityConfig,
+            StagingNetworkSecurityConfig::outputDir
+        )
+    }
+    onVariants { variant ->
+        val endpoints = serverEndpoints[variant.buildType] ?: return@onVariants
+        if (variant.buildType == "debug") return@onVariants
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val check = tasks.register<CheckServerEndpoints>("check${name}ServerEndpoints") {
+            variantName = variant.name
+            apiBaseUrl = endpoints.apiBaseUrl
+            webSocketUrl = endpoints.webSocketUrl
+            pins = endpoints.pins
+            marker =
+                layout.buildDirectory.file("intermediates/serverEndpoints/${variant.name}/checked")
+        }
+        // Packaging (assemble, bundle, install, instrumented tests) needs it; unit tests don't.
+        tasks.matching { it.name == "package$name" || it.name == "package${name}Bundle" }
+            .configureEach { dependsOn(check) }
+    }
 }
 
 // Robolectric loads JPush's receivers from the merged manifest; see JPUSH_ROBOLECTRIC_JVM_ARGS.

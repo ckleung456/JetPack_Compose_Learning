@@ -11,6 +11,7 @@ data class ChatRoomState(
     val messages: ImmutableList<ChatMessageUi> = persistentListOf(),
     val input: String = "",
     val isOnline: Boolean = false,
+    val isInsecure: Boolean = false, // Offline because the server couldn't be verified (pinning or certificate check failed).
     val loadingOlder: Boolean = false,
 ) {
     val canSend: Boolean get() = input.isNotBlank()

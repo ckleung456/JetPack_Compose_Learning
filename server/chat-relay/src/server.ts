@@ -9,6 +9,7 @@ import { MemorySessionStore, RedisSessionStore } from "./auth/sessions.js";
 import { TokenService } from "./auth/tokens.js";
 import { buildApp } from "./http/app.js";
 import { attachWebSocket } from "./http/ws.js";
+import { loadTransport } from "./http/tls.js";
 import { Hub } from "./hub.js";
 import { connectRedis } from "./infra/redis.js";
 import { MemoryMembers, RedisMembers } from "./members/index.js";
@@ -24,6 +25,8 @@ export interface Relay {
   hub: Hub;
   /** The database behind the API (for tests and maintenance scripts). */
   stores: Stores;
+  /** Whether this process serves TLS itself (else plain HTTP, maybe behind a TLS-terminating proxy). */
+  tls: boolean;
   /** Which implementation backs each part: real infrastructure, or the local fallback. */
   modes: { db: "postgres" | "sqlite"; redis: "redis" | "memory"; jwt: "jose" | "mock"; push: string };
   close(): Promise<void>;
@@ -49,6 +52,8 @@ export interface RelayOverrides {
  */
 export async function createRelay(config: Config, overrides: RelayOverrides = {}): Promise<Relay> {
   if (config.production && !config.authRequired) throw new Error("AUTH_REQUIRED=false is not allowed in production");
+  // Before anything opens: in production, TLS here or a TLS-terminating proxy in front, else no start.
+  const transport = loadTransport(config);
 
   const stores = await createStores(config);
   if (stores.kind === "postgres" && !config.authRequired) {
@@ -104,6 +109,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     modes,
     readiness: redis ? async () => void (await redis.ping()) : undefined,
     trustProxy: config.trustProxy,
+    transport,
     now: overrides.now,
     logger: overrides.logger,
   });
@@ -118,6 +124,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     limiter,
     authRequired: config.authRequired,
     clientIp,
+    requireTls: transport.requireTls,
+    trustProxy: config.trustProxy,
   });
 
   return {
@@ -125,6 +133,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     wss,
     hub,
     stores,
+    tls: transport.tls !== undefined,
     modes,
     async close() {
       wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));

@@ -120,6 +120,17 @@ class PendingRoomsWorkerTest {
     }
 
     @Test
+    fun `a server that can't be verified gets no more calls, and the job doesn't retry`() = runTest {
+        pending("hiking" to RoomPending.JOIN, "books" to RoomPending.LEAVE)
+        repository.backgroundOutcome = { BackgroundRoomOutcome.INSECURE }
+
+        assertEquals(ListenableWorker.Result.failure(), run())
+
+        assertEquals(listOf("hiking"), repository.finishedInBackground)
+        assertEquals(RoomPending.JOIN, repository.rooms.value.first { it.roomId == "hiking" }.pending)
+    }
+
+    @Test
     fun `a refused request is not retried by the job, and the others still go`() = runTest {
         pending("hiking" to RoomPending.JOIN, "books" to RoomPending.LEAVE)
         repository.backgroundOutcome = { id -> if (id == "hiking") BackgroundRoomOutcome.REFUSED else BackgroundRoomOutcome.DONE }

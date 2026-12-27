@@ -29,7 +29,8 @@ class AuthRemoteRepositoryImplTest {
     fun tearDown() = server.shutdown()
 
     private fun error(status: Int, code: String) =
-        MockResponse().setResponseCode(status).setBody("""{"error":{"code":"$code","message":"m"}}""")
+        MockResponse().setResponseCode(status)
+            .setBody("""{"error":{"code":"$code","message":"m"}}""")
 
     @Test
     fun `a token bundle becomes a grant`() = runTest {
@@ -49,7 +50,10 @@ class AuthRemoteRepositoryImplTest {
         assertEquals("y", grant.yelpApiKey)
         val sent = server.takeRequest()
         assertEquals("/v1/auth/login", sent.path)
-        assertEquals("""{"email":"sam@example.test","password":"pw","deviceId":"dev-1"}""", sent.body.readUtf8())
+        assertEquals(
+            """{"email":"sam@example.test","password":"pw","deviceId":"dev-1"}""",
+            sent.body.readUtf8()
+        )
     }
 
     @Test
@@ -72,7 +76,10 @@ class AuthRemoteRepositoryImplTest {
         assertEquals(Result.Error(AuthError.EmailTaken), repo.register("e", "p", "n", "d"))
 
         server.enqueue(error(400, "invalid_display_name"))
-        assertEquals(Result.Error(AuthError.Validation(AuthField.DISPLAY_NAME)), repo.register("e", "p", "n", "d"))
+        assertEquals(
+            Result.Error(AuthError.Validation(AuthField.DISPLAY_NAME)),
+            repo.register("e", "p", "n", "d")
+        )
 
         server.enqueue(error(401, "session_revoked"))
         assertEquals(Result.Error(AuthError.SessionExpired), repo.refresh("r"))
@@ -90,10 +97,14 @@ class AuthRemoteRepositoryImplTest {
     @Test
     fun `a bundle missing a token is rejected`() = runTest {
         server.enqueue(MockResponse().setBody("""{"user":{"id":"u1","email":"e","displayName":"Sam"}}"""))
-        assertEquals(Result.Error(AuthError.Server("malformed_response", null)), repo.login("e", "p", "d"))
+        assertEquals(
+            Result.Error(AuthError.Server("malformed_response", null)),
+            repo.login("e", "p", "d")
+        )
     }
 
-    private val bundle = """{"accessToken":"a","accessExpiresAt":10,"refreshToken":"r","refreshExpiresAt":20,
+    private val bundle =
+        """{"accessToken":"a","accessExpiresAt":10,"refreshToken":"r","refreshExpiresAt":20,
         "user":{"id":"u1","email":"e","displayName":"Sam"},"yelp":null}"""
 
     @Test
@@ -101,7 +112,13 @@ class AuthRemoteRepositoryImplTest {
         server.enqueue(MockResponse().setResponseCode(201).setBody(bundle))
         server.enqueue(MockResponse().setResponseCode(201).setBody(bundle))
 
-        repo.register("sam@example.test", "pw-long-enough", "Sam", "dev-1", idempotencyKey = "key-0001")
+        repo.register(
+            "sam@example.test",
+            "pw-long-enough",
+            "Sam",
+            "dev-1",
+            idempotencyKey = "key-0001"
+        )
         repo.register("sam@example.test", "pw-long-enough", "Sam", "dev-1", idempotencyKey = null)
 
         assertEquals("key-0001", server.takeRequest().getHeader("Idempotency-Key"))
@@ -111,9 +128,15 @@ class AuthRemoteRepositoryImplTest {
     @Test
     fun `idempotency answers map to typed errors`() = runTest {
         server.enqueue(error(409, "request_in_progress"))
-        assertEquals(Result.Error(AuthError.RequestInProgress), repo.register("e", "p", "n", "d", "key-0001"))
+        assertEquals(
+            Result.Error(AuthError.RequestInProgress),
+            repo.register("e", "p", "n", "d", "key-0001")
+        )
         // A replay whose password doesn't match the account the first attempt created: that email is taken.
         server.enqueue(error(422, "idempotency_key_reused"))
-        assertEquals(Result.Error(AuthError.EmailTaken), repo.register("e", "p", "n", "d", "key-0001"))
+        assertEquals(
+            Result.Error(AuthError.EmailTaken),
+            repo.register("e", "p", "n", "d", "key-0001")
+        )
     }
 }

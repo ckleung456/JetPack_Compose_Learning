@@ -26,8 +26,20 @@ export interface Config {
    * false: the original anonymous mode, where `hello.userId` is trusted. For the old peer script and local tests only.
    */
   authRequired: boolean;
-  /** Behind a reverse proxy: trust X-Forwarded-For for the client IP that rate limits key on. */
+  /**
+   * Behind a reverse proxy: trust X-Forwarded-For for the client IP that rate limits key on, and X-Forwarded-Proto for
+   * whether the client connected over TLS (see src/http/tls.ts).
+   */
   trustProxy: boolean;
+  /**
+   * PEM certificate chain and private key: serve HTTPS (and wss://) from this process. Leave both out behind a reverse
+   * proxy that terminates TLS (the usual production setup, with TRUST_PROXY=true). In production one of the two is
+   * required: the server refuses to start on plain HTTP.
+   */
+  tlsCertPath?: string;
+  tlsKeyPath?: string;
+  /** Strict-Transport-Security max-age, sent on every response over TLS. 0 = no header. */
+  hstsMaxAgeS: number;
   /** scrypt cost (N). 2^15 in production; tests lower it to stay fast. */
   scryptCost: number;
   /** Rooms with more members than this get room_hint frames instead of messages and coalesced notifications. */
@@ -65,6 +77,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     yelpApiKey: blankToUndefined(env.YELP_API_KEY),
     authRequired: bool(env.AUTH_REQUIRED, true),
     trustProxy: bool(env.TRUST_PROXY, false),
+    tlsCertPath: blankToUndefined(env.TLS_CERT_PATH),
+    tlsKeyPath: blankToUndefined(env.TLS_KEY_PATH),
+    hstsMaxAgeS: nonNegativeInt(env.HSTS_MAX_AGE_S, 180 * 24 * 60 * 60),
     scryptCost: int(env.SCRYPT_COST, 1 << 15),
     largeRoomMembers: int(env.LARGE_ROOM_MEMBERS, 200),
     pushCoalesceMs: nonNegativeInt(env.PUSH_COALESCE_MS, 60_000),

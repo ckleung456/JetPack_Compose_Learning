@@ -56,7 +56,8 @@ class AuthGateViewModel @Inject constructor(
     private fun AppGate.toState(): AppGateState = when (this) {
         AppGate.Loading -> AppGateState.Splash
         is AppGate.ChooseMode -> AppGateState.AskServerMode(serverUrl, isChecking, isUnreachable = false)
-        is AppGate.ServerUnreachable -> AppGateState.AskServerMode(serverUrl, isChecking = false, isUnreachable = true)
+        is AppGate.ServerUnreachable ->
+            AppGateState.AskServerMode(serverUrl, isChecking = false, isUnreachable = true, isInsecure = insecure)
         AppGate.SignIn -> AppGateState.SignIn
         is AppGate.App -> AppGateState.App
     }

@@ -12,6 +12,7 @@ import com.example.feature.auth.ui.register.RegisterViewModel
 import com.example.feature.auth.usecase.CheckRegisterFormUseCase
 import com.example.presentation.model.UiText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -29,14 +30,31 @@ class RegisterViewModelTest {
 
     private lateinit var graph: AuthTestGraph
 
-    private fun TestScope.viewModel(handle: SavedStateHandle = SavedStateHandle(), biometricCapable: Boolean = false): RegisterViewModel {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.viewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+        biometricCapable: Boolean = false
+    ): RegisterViewModel {
         // Unconfined on the test scheduler, so the session restore (started at construction) is done at once.
-        graph = AuthTestGraph(CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)))
+        graph = AuthTestGraph(
+            CoroutineScope(
+                backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)
+            )
+        )
         graph.biometrics.capable = biometricCapable
-        return RegisterViewModel(handle, graph.register(), CheckRegisterFormUseCase(), graph.enrollmentFlow())
+        return RegisterViewModel(
+            handle,
+            graph.register(),
+            CheckRegisterFormUseCase(),
+            graph.enrollmentFlow()
+        )
     }
 
-    private fun RegisterViewModel.fill(name: String = "Sam", email: String = "sam@example.test", password: String = "long-enough") {
+    private fun RegisterViewModel.fill(
+        name: String = "Sam",
+        email: String = "sam@example.test",
+        password: String = "long-enough"
+    ) {
         onAction(RegisterAction.OnDisplayNameChange(name))
         onAction(RegisterAction.OnEmailChange(email))
         onAction(RegisterAction.OnPasswordChange(password))
@@ -58,7 +76,10 @@ class RegisterViewModelTest {
         vm.onAction(RegisterAction.OnSubmit)
 
         assertEquals(
-            UiText.StringResource(R.string.auth_error_password_short, AuthValidation.MIN_PASSWORD_LENGTH),
+            UiText.StringResource(
+                R.string.auth_error_password_short,
+                AuthValidation.MIN_PASSWORD_LENGTH
+            ),
             vm.state.value.errors.password,
         )
         assertFalse(vm.state.value.isSubmitting)
@@ -70,7 +91,10 @@ class RegisterViewModelTest {
         graph.remote.error = AuthError.EmailTaken
         vm.fill()
         vm.onAction(RegisterAction.OnSubmit)
-        assertEquals(UiText.StringResource(R.string.auth_error_email_taken), vm.state.value.errors.email)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_email_taken),
+            vm.state.value.errors.email
+        )
 
         vm.onAction(RegisterAction.OnEmailChange("sam2@example.test"))
         assertNull(vm.state.value.errors.email)
@@ -114,38 +138,40 @@ class RegisterViewModelTest {
     }
 
     @Test
-    fun `changing the name or email starts a new submission, changing only the password does not`() = runTest {
-        val vm = viewModel()
-        vm.fill()
-        graph.remote.error = AuthError.Network
-        vm.onAction(RegisterAction.OnSubmit)
-        vm.onAction(RegisterAction.OnPasswordChange("another-password"))
-        vm.onAction(RegisterAction.OnSubmit)
-        vm.onAction(RegisterAction.OnEmailChange("sam2@example.test"))
-        vm.onAction(RegisterAction.OnSubmit)
-        vm.onAction(RegisterAction.OnDisplayNameChange("Sammy"))
-        vm.onAction(RegisterAction.OnSubmit)
+    fun `changing the name or email starts a new submission, changing only the password does not`() =
+        runTest {
+            val vm = viewModel()
+            vm.fill()
+            graph.remote.error = AuthError.Network
+            vm.onAction(RegisterAction.OnSubmit)
+            vm.onAction(RegisterAction.OnPasswordChange("another-password"))
+            vm.onAction(RegisterAction.OnSubmit)
+            vm.onAction(RegisterAction.OnEmailChange("sam2@example.test"))
+            vm.onAction(RegisterAction.OnSubmit)
+            vm.onAction(RegisterAction.OnDisplayNameChange("Sammy"))
+            vm.onAction(RegisterAction.OnSubmit)
 
-        val keys = graph.remote.registerKeys
-        assertEquals(keys[0], keys[1])
-        assertEquals(3, keys.toSet().size)
-    }
+            val keys = graph.remote.registerKeys
+            assertEquals(keys[0], keys[1])
+            assertEquals(3, keys.toSet().size)
+        }
 
     @Test
-    fun `the key survives process death, so the retry after it is still the same submission`() = runTest {
-        val handle = SavedStateHandle()
-        val before = viewModel(handle)
-        before.fill()
-        graph.remote.error = AuthError.Network
-        before.onAction(RegisterAction.OnSubmit)
-        val firstKey = graph.remote.registerKeys.single()
+    fun `the key survives process death, so the retry after it is still the same submission`() =
+        runTest {
+            val handle = SavedStateHandle()
+            val before = viewModel(handle)
+            before.fill()
+            graph.remote.error = AuthError.Network
+            before.onAction(RegisterAction.OnSubmit)
+            val firstKey = graph.remote.registerKeys.single()
 
-        val after = viewModel(handle) // a new graph too: only the SavedStateHandle carries over
-        after.onAction(RegisterAction.OnPasswordChange("long-enough")) // the password is never saved
-        after.onAction(RegisterAction.OnSubmit)
+            val after = viewModel(handle) // a new graph too: only the SavedStateHandle carries over
+            after.onAction(RegisterAction.OnPasswordChange("long-enough")) // the password is never saved
+            after.onAction(RegisterAction.OnSubmit)
 
-        assertEquals(firstKey, graph.remote.registerKeys.single())
-    }
+            assertEquals(firstKey, graph.remote.registerKeys.single())
+        }
 
     @Test
     fun `a submission still running on the server says so`() = runTest {
@@ -154,7 +180,10 @@ class RegisterViewModelTest {
         vm.fill()
         vm.onAction(RegisterAction.OnSubmit)
 
-        assertEquals(UiText.StringResource(R.string.auth_error_in_progress), vm.state.value.errors.form)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_in_progress),
+            vm.state.value.errors.form
+        )
         assertFalse(vm.state.value.isSubmitting)
     }
 }

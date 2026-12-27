@@ -53,6 +53,7 @@ fun AppRoot(
                 serverUrl = gate.serverUrl,
                 isChecking = gate.isChecking,
                 isUnreachable = gate.isUnreachable,
+                isInsecure = gate.isInsecure,
                 onYes = { gateViewModel.onAction(AppGateAction.OnUseServer) },
                 onNo = { gateViewModel.onAction(AppGateAction.OnContinueWithoutServer) },
             )

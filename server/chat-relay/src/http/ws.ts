@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server } from "node:http";
+import type { Server as HttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { AuthContext, TokenService } from "../auth/tokens.js";
@@ -7,6 +8,7 @@ import { LIMITS_RATE, type RateLimiter } from "../ratelimit/index.js";
 import type { UserStore } from "../store/types.js";
 import { AppError } from "../util/errors.js";
 import { bearerToken } from "./app.js";
+import { isSecureRequest } from "./tls.js";
 
 export interface WsDeps {
   hub: Hub;
@@ -16,6 +18,9 @@ export interface WsDeps {
   authRequired: boolean;
   /** Client IP of an upgrade request (honours X-Forwarded-For behind a trusted proxy). */
   clientIp: (req: IncomingMessage) => string;
+  /** Production: refuse upgrades that didn't come over TLS (wss://, directly or through the trusted proxy). */
+  requireTls?: boolean;
+  trustProxy?: boolean;
 }
 
 /**
@@ -28,12 +33,13 @@ export interface WsDeps {
  * The socket is closed with code 4401 when the token expires or the account signs out; the app then refreshes its
  * token and reconnects.
  */
-export function attachWebSocket(server: Server, deps: WsDeps): WebSocketServer {
+export function attachWebSocket(server: Server | HttpsServer, deps: WsDeps): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname !== "/ws") return reject(socket, 404, "Not Found");
+    if (deps.requireTls && !isSecureRequest(req, deps.trustProxy ?? false)) return reject(socket, 403, "Forbidden");
 
     authenticate(req, url, deps)
       .then((auth) => {

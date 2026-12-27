@@ -30,5 +30,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.okhttp3.mockwebserver)
+    testImplementation(libs.okhttp3.tls)
     testImplementation(libs.androidx.datastore.preferences)
 }

@@ -1,5 +1,6 @@
 package com.example.myapplication.di
 
+import com.example.auth.server.ServerConfig
 import android.content.Context
 import androidx.room.Room
 import com.example.feature.chat.module.local.ChatDao
@@ -25,9 +26,17 @@ object AppModule {
         @ApplicationContext context: Context
     ): MyAppDatabase = Room.databaseBuilder(context, MyAppDatabase::class.java, DB_NAME)
         .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5, MyAppDatabase.MIGRATION_5_6)
-        // Only for versions without a written migration (before 2).
-        .fallbackToDestructiveMigration(dropAllTables = true)
+        .fallbackToDestructiveMigration(dropAllTables = true) // Only for versions without a written migration (before 2).
         .build()
+
+    /** The app's own server for this build type, with its pins (none in debug); see app/build.gradle.kts. */
+    @Provides
+    @Singleton
+    fun provideServerConfig(): ServerConfig = ServerConfig(
+        apiBaseUrl = BuildConfig.SERVER_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" },
+        webSocketUrl = BuildConfig.SERVER_WS_URL,
+        pins = ServerConfig.parsePins(BuildConfig.SERVER_PINS),
+    )
 
     @Provides
     fun provideChatDao(database: MyAppDatabase): ChatDao = database.chatDao()

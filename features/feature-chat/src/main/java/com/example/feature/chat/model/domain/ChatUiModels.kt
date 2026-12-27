@@ -123,6 +123,7 @@ fun Error.toChatUiText(): UiText = when (this) {
     is ChatError -> toUiText()
     // Account calls (rename, sign out) made from chat.
     AuthError.Network -> UiText.StringResource(R.string.chat_error_offline)
+    AuthError.InsecureConnection -> UiText.StringResource(R.string.chat_error_insecure)
     is AuthError.RateLimited -> UiText.StringResource(R.string.chat_error_rate_limited)
     is AuthError.Validation -> UiText.StringResource(R.string.chat_error_invalid_name)
     else -> UiText.StringResource(R.string.chat_error_generic)

@@ -1,5 +1,6 @@
 package com.example.feature.chat.module.network
 
+import com.example.auth.network.isInsecureConnection
 import android.util.Log
 import com.example.feature.chat.model.domain.ConnectionState
 import kotlinx.coroutines.channels.BufferOverflow
@@ -20,6 +21,10 @@ class OkHttpChatSocket(
     private val client: OkHttpClient,
     private val url: String,
 ) : ChatSocket {
+    companion object {
+        private const val TAG = "OkHttpChatSocket"
+        private const val NORMAL_CLOSURE = 1000
+    }
 
     private val _state = MutableStateFlow(ConnectionState.DISCONNECTED)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -80,20 +85,26 @@ class OkHttpChatSocket(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onGone(webSocket)
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Log.i(TAG, "Chat socket failed: ${t.message}")
-            onGone(webSocket)
+            val insecure = t.isInsecureConnection()
+            if (insecure) {
+                Log.w(TAG, "Chat server couldn't be verified: ${t.message}")
+            } else {
+                Log.i(TAG, "Chat socket failed: ${t.message}")
+            }
+            onGone(
+                webSocket,
+                if (insecure) ConnectionState.INSECURE else ConnectionState.DISCONNECTED
+            )
         }
 
-        private fun onGone(socket: WebSocket) = synchronized(lock) {
+        private fun onGone(
+            socket: WebSocket,
+            state: ConnectionState = ConnectionState.DISCONNECTED
+        ) = synchronized(lock) {
             if (this@OkHttpChatSocket.webSocket === socket) {
                 this@OkHttpChatSocket.webSocket = null
-                _state.value = ConnectionState.DISCONNECTED
+                _state.value = state
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "OkHttpChatSocket"
-        const val NORMAL_CLOSURE = 1000
     }
 }

@@ -1,5 +1,6 @@
 package com.example.feature.chat.module.network
 
+import com.example.auth.network.isInsecureConnection
 import com.example.feature.chat.model.domain.BackgroundRoomOutcome
 import com.example.feature.chat.model.domain.RoomSummary
 import com.example.feature.chat.model.network.ChatMembershipApi
@@ -39,7 +40,7 @@ class ChatMembershipRemoteImpl @Inject constructor(
 
     private suspend fun call(request: suspend () -> Response<*>): BackgroundRoomOutcome = try {
         outcomeOf(request().code())
-    } catch (_: IOException) {
-        BackgroundRoomOutcome.RETRY_LATER // no network, a timeout, a dropped connection
+    } catch (e: IOException) {
+        if (e.isInsecureConnection()) BackgroundRoomOutcome.INSECURE else BackgroundRoomOutcome.RETRY_LATER
     }
 }

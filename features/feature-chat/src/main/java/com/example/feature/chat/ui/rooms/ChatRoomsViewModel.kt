@@ -156,7 +156,10 @@ class ChatRoomsViewModel @Inject constructor(
             connectionUseCase(Unit).collect { output ->
                 if (output is UseCaseOutputWithStatus.Success) {
                     _state.update {
-                        it.copy(isOnline = output.result)
+                        it.copy(
+                            isOnline = output.result.isOnline,
+                            isInsecure = output.result.isInsecure
+                        )
                     }
                 }
             }

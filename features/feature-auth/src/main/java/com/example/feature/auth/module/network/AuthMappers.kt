@@ -1,5 +1,6 @@
 package com.example.feature.auth.module.network
 
+import com.example.auth.network.isInsecureConnection
 import com.example.auth.model.AuthError
 import com.example.auth.model.AuthField
 import com.example.auth.model.AuthGrant
@@ -48,9 +49,9 @@ internal suspend fun <T, R> authCall(
 } catch (e: CancellationException) {
     throw e
 } catch (e: IOException) {
-    Result.Error(AuthError.Network)
+    // A failed pin or certificate check is an IOException too, but not "offline": it won't fix itself.
+    Result.Error(if (e.isInsecureConnection()) AuthError.InsecureConnection else AuthError.Network)
 } catch (e: RuntimeException) {
-    // e.g. a JSON body that isn't what we expect
     Result.Error(AuthError.Server(code = "client_error", message = e.message))
 }
 

@@ -22,6 +22,7 @@
     <string name="auth_error_email_taken">An account with this email already exists</string>
     <string name="auth_error_rate_limited">Too many attempts. Try again in %1$d seconds.</string>
     <string name="auth_error_network">Can\'t reach the server. Check your connection.</string>
+    <string name="auth_error_insecure">Can\'t verify a secure connection to the server, so nothing was sent. Try again later; if it keeps happening, the network may be intercepting it.</string>
     <string name="auth_error_session_expired">Your session has ended. Please sign in again.</string>
     <string name="auth_error_in_progress">Still working on your last attempt. Try again in a moment.</string>
     <string name="auth_error_generic">Something went wrong. Please try again.</string>
@@ -46,6 +47,8 @@
     <string name="server_mode_checking">Checking the server…</string>
     <string name="server_mode_unreachable_title">Can\'t reach the server</string>
     <string name="server_mode_unreachable_message">Nothing answers at %1$s. Start it with npm run dev in server/chat-relay, then retry.</string>
+    <string name="server_mode_insecure_title">Can\'t verify the server</string>
+    <string name="server_mode_insecure_message">%1$s answered, but its certificate isn\'t the one this app trusts, so the app won\'t send anything to it. Check the server\'s certificate and the app\'s pins, then retry.</string>
     <string name="server_mode_retry">Retry</string>
     <string name="server_mode_continue_without">Continue without</string>
 
@@ -53,6 +56,7 @@
     <string name="settings_use_server">Use the local server</string>
     <string name="settings_use_server_on">Signed-in chat through %1$s</string>
     <string name="settings_use_server_off">Off: no sign in, chat stays on this device. Server: %1$s</string>
+    <string name="settings_server_insecure">Can\'t verify the server at %1$s: its certificate isn\'t the one this app trusts.</string>
     <string name="settings_server_unreachable">Can\'t reach the server at %1$s. Start it, then try again.</string>
     <string name="settings_biometric">Fingerprint sign-in</string>
     <string name="settings_biometric_on">If your session ends, sign back in with your fingerprint.</string>
@@ -75,6 +79,7 @@
     <string name="assistant_server_mode_local">Switched to local mode: signed out on this device, and chat works without the server.</string>
     <string name="assistant_server_mode_already_server">Already using the server.</string>
     <string name="assistant_server_mode_already_local">Already in local mode.</string>
+    <string name="assistant_server_mode_insecure">Can\'t verify the server at %1$s (its certificate isn\'t trusted), so nothing changed.</string>
     <string name="assistant_server_mode_unreachable">Can\'t reach the server at %1$s, so nothing changed.</string>
     <string name="assistant_server_mode_failed">Couldn\'t change the server mode.</string>
 </resources>
