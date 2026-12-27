@@ -34,10 +34,10 @@ The server side is `server/chat-relay`. Its [README](../../server/chat-relay/REA
 | Create account | Display name (1–24 characters), email, password (8–128 characters). Errors show under their field; "email already in use" under the email. |
 | Fingerprint sign-in | After a password sign in, the app offers **Enable fingerprint sign-in?** (once; "Not now" is remembered). If enabled, the sign-in screen shows **Sign in with fingerprint** and opens the prompt by itself once. Cancelling it returns to the password form. |
 | Staying signed in | The session is restored once when the process starts; a splash shows meanwhile. Requests refresh the access token on their own, shortly before it expires or after a 401. |
-| Session ended | If a refresh is refused (signed out everywhere, refresh token reused or expired), the app signs out locally and shows Sign in, where fingerprint sign-in is offered if it was set up. |
+| Session ended | If a refresh is refused (signed out everywhere, refresh token reused or expired), the app signs out locally and shows Sign in, where fingerprint sign-in is offered if it was set up. The server stops pushing to a device as soon as its session ends this way, so a signed-out phone gets no more message text. |
 | Sign out | Settings › Server & account, or chat's person menu. This device: the server ends the session and removes the device's push token. If the server can't be reached, the device signs out anyway. All devices: needs the server to confirm, and also turns fingerprint sign-in off. |
 | Switching to no server | Asks first. It signs out on this device and clears chat, so no account token stays behind while serverless. Fingerprint sign-in is turned off too. |
-| Business tab | Uses the Yelp key the server sends with the tokens. If the server has none, or there is no server, it uses the build's `YELP_API_TOKEN` (a dev-only fallback). |
+| Business tab | Uses the Yelp key the server sends with the tokens. If the server has none, or there is no server, a debug build uses its own `YELP_API_TOKEN`; a release build has none and the tab shows its error. |
 
 ## Modules
 
@@ -68,7 +68,8 @@ core:auth ──▶ ServerModeRepository (AppMode) · SessionManager · AccountS
   - `BiometricCredentialStore` (see below).
   - The OkHttp pieces and the `@AuthenticatedClient` / `@PublicClient` clients.
   - `SignOutHook`, a Hilt set: each feature wipes its own data on sign out; chat clears its tables and closes the socket.
-  - `DeviceIdRepository`, a random per-install id that the server keys sessions and push tokens by.
+  - `DeviceIdRepository`, a random per-install id that the server keys sessions and push tokens by. It is kept in the
+    `auth_session` DataStore, which backups and device transfers leave out (see [Backups](#backups)).
 - **`feature-auth`**: the gate and its dialog, the screens, the Server & account settings section, the assistant skill,
   their use cases (`FlowUseCase`), the Retrofit APIs and DTOs, the repository implementations, the error mapping and
   the `DeviceRegistrar`.
@@ -166,6 +167,21 @@ the committed `local.defaults.properties`.
 
 The API URL must end with `/`. Pins are comma-separated, the live key first.
 
+## Backups
+
+Auto Backup and device-to-device transfer (`app/src/main/res/xml/backup_rules.xml` before Android 12,
+`data_extraction_rules.xml` from 12) leave out:
+
+| Left out | Why |
+| --- | --- |
+| `datastore/auth_session.preferences_pb` | The session is encrypted with a Keystore key that never leaves the device, so a copy is useless. It also holds the fingerprint credential and the device id: two phones restored from one backup would share that id, and signing in on one would sign the other out and take over its notifications. |
+| The app database (`MY_APP_DB`) | Chat messages stay on the phone; the rest is cache. |
+
+Settings (server mode, video options, …) are backed up. A restored or transferred phone gets a new device id and signs
+in again. Versions before this kept the id in the app's shared DataStore; it is moved to `auth_session` the first
+time it is read, so an existing install keeps its id and its session. `BackupRulesTest` (app unit tests) checks both
+files.
+
 ## TLS and certificate pinning
 
 **What each build accepts**
@@ -236,7 +252,8 @@ issues a new certificate for the same key, like a production renewal: the pins s
 
 ## Tests
 
-- **`core:auth`**: `ServerConfigTest` (MockWebServer over TLS with a test CA): a pinned key with its spare connects; an
+- **`core:auth`**: `DeviceIdRepositoryTest`: one id per install, kept in the session store, moved from the old store,
+  new after a restore without the session store. `ServerConfigTest` (MockWebServer over TLS with a test CA): a pinned key with its spare connects; an
   unpinned key with a trusted certificate is refused before anything is sent; a certificate from another CA is
   refused; no pinner without pins; only the server's hosts are pinned; failures are told from being offline.
   `SessionManagerTest`: restoring once per process, a dropped expired session, proactive refresh and

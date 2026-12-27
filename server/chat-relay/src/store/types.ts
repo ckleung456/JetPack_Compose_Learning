@@ -90,6 +90,8 @@ export interface DeviceStore {
   upsertDevice(device: Device, appVersion: string | undefined, now: number): Promise<void>;
   forUsers(userIds: string[]): Promise<Device[]>;
   removeDevice(userId: string, deviceId: string): Promise<void>;
+  /** Forgets every install of the user (sign out everywhere). */
+  removeAllForUser(userId: string): Promise<void>;
   /** Forgets a token the push service reported invalid. */
   removeToken(userId: string, token: string): Promise<void>;
 }

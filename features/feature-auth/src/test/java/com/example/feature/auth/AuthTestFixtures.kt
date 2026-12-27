@@ -212,7 +212,7 @@ class FakeAccountActions(private val sessions: SessionManager) : AccountActions 
 class AuthTestGraph(scope: CoroutineScope) {
     val remote = FakeAuthRemote()
     val local = InMemorySessionLocal()
-    val deviceIds = DeviceIdRepository(FakePreferencesDataStore())
+    val deviceIds = DeviceIdRepository(FakePreferencesDataStore(), FakePreferencesDataStore())
     val sessions = SessionManager(
         local = local,
         remote = remote,

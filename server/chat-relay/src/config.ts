@@ -1,3 +1,5 @@
+import { parseTrustProxy, type TrustProxy } from "./http/proxy.js";
+
 /**
  * Environment configuration. Every external dependency is optional: when its variable is missing (or its npm package
  * isn't installed, or it can't be reached in development) the server falls back to a local stand-in so it still runs
@@ -27,13 +29,14 @@ export interface Config {
    */
   authRequired: boolean;
   /**
-   * Behind a reverse proxy: trust X-Forwarded-For for the client IP that rate limits key on, and X-Forwarded-Proto for
-   * whether the client connected over TLS (see src/http/tls.ts).
+   * Behind a reverse proxy: which proxies to believe about the client IP that rate limits key on (X-Forwarded-For)
+   * and whether the client connected over TLS (X-Forwarded-Proto). Their hop count or addresses; `true` (every hop) is
+   * for development only. See src/http/proxy.ts.
    */
-  trustProxy: boolean;
+  trustProxy: TrustProxy;
   /**
    * PEM certificate chain and private key: serve HTTPS (and wss://) from this process. Leave both out behind a reverse
-   * proxy that terminates TLS (the usual production setup, with TRUST_PROXY=true). In production one of the two is
+   * proxy that terminates TLS (the usual production setup, with TRUST_PROXY set to the proxy). In production one of the two is
    * required: the server refuses to start on plain HTTP.
    */
   tlsCertPath?: string;
@@ -76,7 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     refreshReuseGraceS: nonNegativeInt(env.REFRESH_REUSE_GRACE_S, 60),
     yelpApiKey: blankToUndefined(env.YELP_API_KEY),
     authRequired: bool(env.AUTH_REQUIRED, true),
-    trustProxy: bool(env.TRUST_PROXY, false),
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
     tlsCertPath: blankToUndefined(env.TLS_CERT_PATH),
     tlsKeyPath: blankToUndefined(env.TLS_KEY_PATH),
     hstsMaxAgeS: nonNegativeInt(env.HSTS_MAX_AGE_S, 180 * 24 * 60 * 60),

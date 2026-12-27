@@ -59,7 +59,7 @@ class ChatRepositoryImplTest {
     private val socket = FakeChatSocket().apply { state.value = ConnectionState.CONNECTED }
     private val account = FakeAccount()
     private val profiles = ProfileGraph(account = account).profiles
-    private val deviceIds = DeviceIdRepository(FakePreferencesDataStore())
+    private val deviceIds = DeviceIdRepository(FakePreferencesDataStore(), FakePreferencesDataStore())
     private val membership = FakeMembershipRemote()
     private val scheduler = FakePendingRoomsScheduler()
     private var now = 1_000L

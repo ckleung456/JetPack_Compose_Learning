@@ -156,10 +156,14 @@ export const authRoutes =
       }
     );
 
-    /** Signs out every device of the account, including access tokens already handed out. */
+    /**
+     * Signs out every device of the account, including access tokens already handed out, and forgets every push
+     * registration, so no signed-out device keeps getting message text.
+     */
     app.post("/logout-all", { preHandler: requireAuth }, async (request, reply) => {
       const { userId } = request.auth!;
       await deps.tokens.revokeAll(userId);
+      await deps.stores.devices.removeAllForUser(userId);
       deps.hub.closeUser(userId);
       return reply.code(204).send();
     });

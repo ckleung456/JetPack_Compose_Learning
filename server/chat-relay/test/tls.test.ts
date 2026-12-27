@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { loadConfig, type Config } from "../src/config.js";
+import { trustFunction } from "../src/http/proxy.js";
+import { trustFunction } from "../src/http/proxy.js";
 import { isSecureRequest } from "../src/http/tls.js";
 import { createRelay, type Relay } from "../src/server.js";
 
@@ -75,7 +77,7 @@ describe("TLS", () => {
     });
 
     it("starts in production behind a TLS-terminating proxy, or with its own certificate", async () => {
-      expect((await start(production({ trustProxy: true }))).tls).toBe(false);
+      expect((await start(production({ trustProxy: 1 }))).tls).toBe(false);
       await relay!.close();
       expect((await start(production(tlsFiles))).tls).toBe(true);
     });
@@ -94,7 +96,7 @@ describe("TLS", () => {
       r.app.inject({ method: "GET", url, headers: proto ? { "x-forwarded-proto": proto } : {} });
 
     it("refuses requests the client sent over plain HTTP, except health checks", async () => {
-      const r = await start(production({ trustProxy: true }));
+      const r = await start(production({ trustProxy: 1 }));
 
       const plain = await inject(r, "/v1/me", "http");
       expect(plain.statusCode).toBe(403);
@@ -104,17 +106,35 @@ describe("TLS", () => {
     });
 
     it("serves requests that came over TLS, with HSTS", async () => {
-      const r = await start(production({ trustProxy: true }));
+      const r = await start(production({ trustProxy: 1 }));
 
       const res = await inject(r, "/v1/me", "https");
       expect(res.statusCode).toBe(401); // reached the route: it needs a token
       expect(res.headers["strict-transport-security"]).toBe("max-age=15552000");
-      // Only the client-facing proxy's value counts.
-      expect((await inject(r, "/v1/me", "http, https")).statusCode).toBe(403);
+      // One proxy: only the value it added (the last) counts; whatever the client put before it is ignored.
+      expect((await inject(r, "/v1/me", "https, http")).statusCode).toBe(403);
+      expect((await inject(r, "/v1/me", "http, https")).statusCode).toBe(401);
+    });
+
+    it("refuses TRUST_PROXY=true, which would believe any client's X-Forwarded-For", async () => {
+      await expect(start(production({ trustProxy: true }))).rejects.toThrow(/TRUST_PROXY=true in production/);
+    });
+
+    it("ignores X-Forwarded-Proto from a peer that isn't the configured proxy", async () => {
+      // The proxy is 10.0.0.0/8; this request comes straight from 127.0.0.1, as if someone reached the port directly.
+      const r = await start(production({ trustProxy: ["10.0.0.0/8"] }));
+      expect((await inject(r, "/v1/me", "https")).statusCode).toBe(403);
+      const viaProxy = await r.app.inject({
+        method: "GET",
+        url: "/v1/me",
+        remoteAddress: "10.1.2.3",
+        headers: { "x-forwarded-proto": "https" },
+      });
+      expect(viaProxy.statusCode).toBe(401); // past the TLS check: it needs a token
     });
 
     it("refuses WebSocket upgrades the client sent over plain HTTP", async () => {
-      const r = await start(production({ trustProxy: true }));
+      const r = await start(production({ trustProxy: 1 }));
       await r.app.listen({ port: 0, host: "127.0.0.1" });
       const { port } = r.app.server.address() as { port: number };
 
@@ -191,11 +211,26 @@ describe("TLS", () => {
 
   it("only trusts X-Forwarded-Proto behind a trusted proxy", () => {
     const req = (proto: string, encrypted = false) =>
-      ({ headers: { "x-forwarded-proto": proto }, socket: { encrypted } }) as never;
-    expect(isSecureRequest(req("https"), false)).toBe(false);
-    expect(isSecureRequest(req("https"), true)).toBe(true);
-    expect(isSecureRequest(req("HTTPS , http"), true)).toBe(true);
-    expect(isSecureRequest(req("http"), true)).toBe(false);
-    expect(isSecureRequest(req("http", true), false)).toBe(true);
+      ({ headers: { "x-forwarded-proto": proto }, socket: { encrypted, remoteAddress: "127.0.0.1" } }) as never;
+    const none = trustFunction(false);
+    const oneHop = trustFunction(1);
+    const twoHops = trustFunction(2);
+    expect(isSecureRequest(req("https"), none)).toBe(false);
+    expect(isSecureRequest(req("https"), oneHop)).toBe(true);
+    expect(isSecureRequest(req("http , HTTPS"), oneHop)).toBe(true);
+    expect(isSecureRequest(req("HTTPS , http"), oneHop)).toBe(false);
+    expect(isSecureRequest(req("http"), oneHop)).toBe(false);
+    expect(isSecureRequest(req("http", true), none)).toBe(true);
+    // Two appending proxies: the client-facing one's value is second from the right.
+    const twoProxies = (proto: string) =>
+      ({
+        headers: { "x-forwarded-proto": proto, "x-forwarded-for": "198.51.100.7, 10.0.0.2" },
+        socket: { encrypted: false, remoteAddress: "10.0.0.3" },
+      }) as never;
+    expect(isSecureRequest(twoProxies("https, http"), twoHops)).toBe(true);
+    expect(isSecureRequest(twoProxies("http, https, http"), twoHops)).toBe(true);
+    expect(isSecureRequest(twoProxies("https, http, http"), twoHops)).toBe(false);
+    // Proxies that overwrite leave a single value.
+    expect(isSecureRequest(twoProxies("https"), twoHops)).toBe(true);
   });
 });

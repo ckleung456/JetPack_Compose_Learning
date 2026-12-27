@@ -14,9 +14,12 @@ dependencies {
     api(libs.retrofit)
     api(libs.retrofit.converter)
     implementation(libs.androidx.coroutines.core)
+    // HttpLogging: the shared, redacting logger.
+    api(libs.okhttp3.logging)
 
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.junit)
+    testImplementation(libs.okhttp3.mockwebserver)
 }

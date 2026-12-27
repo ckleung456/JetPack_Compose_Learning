@@ -33,6 +33,12 @@ export interface HubOptions {
   pushQueue?: (run: (job: PushJob) => Promise<void>) => PushQueue;
   /** When true, connections must be attached with an account; hello's userId is never trusted. */
   authRequired?: boolean;
+  /**
+   * Per user, the device ids with a live session (SessionStore.activeDeviceIds). When given, a push goes only to those
+   * installs, and the registrations of signed-out devices are deleted as they are found. Left out in anonymous mode,
+   * which has no sessions.
+   */
+  activeDevices?: (userIds: string[]) => Promise<Map<string, Set<string>>>;
   /** Rooms with more members than this get hints instead of messages, and coalesced notifications. */
   largeRoomMembers?: number;
   /** In a large room, offline members get at most one notification per this many ms. */
@@ -68,6 +74,7 @@ export class Hub {
   private readonly members: MemberCache;
   private readonly pushes: PushQueue;
   private readonly authRequired: boolean;
+  private readonly activeDevices?: (userIds: string[]) => Promise<Map<string, Set<string>>>;
   private readonly largeRoomMembers: number;
   private readonly pushCoalesceMs: number;
   private readonly now: () => number;
@@ -83,6 +90,7 @@ export class Hub {
     const run = (job: PushJob) => this.deliverPush(job);
     this.pushes = options.pushQueue ? options.pushQueue(run) : new MemoryPushQueue(run);
     this.authRequired = options.authRequired ?? true;
+    this.activeDevices = options.activeDevices;
     this.largeRoomMembers = options.largeRoomMembers ?? 200;
     this.pushCoalesceMs = options.pushCoalesceMs ?? 60_000;
   }
@@ -407,8 +415,8 @@ export class Hub {
   private async deliverPush(job: PushJob): Promise<void> {
     const skip = new Map(job.recipients.map((r): [string, Set<string>] => [r.userId, new Set(r.skipDeviceIds)]));
     const silent = job.mode === "silent";
-    // Every install of every recipient (a user may have a phone and a tablet).
-    const devices = (await this.devices.forUsers([...skip.keys()])).filter(
+    // Every install of every recipient (a user may have a phone and a tablet), if it is still signed in.
+    const devices = (await this.signedInDevices([...skip.keys()])).filter(
       (d) => !skip.get(d.userId)?.has(d.deviceId) && (!silent || SILENT_PUSH_PROVIDERS.has(d.provider))
     );
     if (devices.length === 0) return;
@@ -416,6 +424,20 @@ export class Hub {
     await Promise.all(
       devices.filter((d) => invalid.has(d.token)).map((d) => this.devices.removeToken(d.userId, d.token))
     );
+  }
+
+  /**
+   * The recipients' registered installs that still have a session. The others were signed out (everywhere, by
+   * refresh-token reuse, or by their session expiring): their registrations are deleted, so the message text never
+   * reaches a device nobody is signed in on.
+   */
+  private async signedInDevices(userIds: string[]) {
+    const registered = await this.devices.forUsers(userIds);
+    if (!this.activeDevices || registered.length === 0) return registered;
+    const active = await this.activeDevices(userIds);
+    const signedOut = registered.filter((d) => !active.get(d.userId)?.has(d.deviceId));
+    await Promise.all(signedOut.map((d) => this.devices.removeDevice(d.userId, d.deviceId)));
+    return registered.filter((d) => active.get(d.userId)?.has(d.deviceId));
   }
 
   /** Guards against a misbehaving client: too many frames of any kind closes the socket. */

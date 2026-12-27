@@ -31,7 +31,6 @@ export interface AppDeps {
   readiness?: () => Promise<void>;
   /** Startup summary shown by /healthz, e.g. { db: "sqlite", redis: "memory", jwt: "mock" }. */
   modes?: Record<string, string>;
-  trustProxy?: boolean;
   /** TLS served by this process, and whether plain requests are refused (production). Plain HTTP when left out. */
   transport?: Transport;
   now?: () => number;
@@ -63,7 +62,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // With TLS files, Fastify serves HTTPS (and so the WebSocket, which shares its server, is wss://).
   const app = Fastify({
     logger: deps.logger ?? false,
-    trustProxy: deps.trustProxy ?? false,
+    // The same trust rule as the WebSocket's client IP and the TLS check (see proxy.ts).
+    trustProxy: transport?.trustProxy ?? false,
     bodyLimit: 16 * 1024,
     ...(transport?.tls ? { https: transport.tls } : {}),
   }) as unknown as FastifyInstance;
@@ -91,7 +91,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // In production, only requests that came over TLS (directly, or through the trusted proxy). Health checks are
   // exempt: load balancers often probe over plain HTTP inside the network.
   app.addHook("onRequest", async (request, reply) => {
-    const secure = isSecureRequest(request.raw, transport?.trustProxy ?? false);
+    const secure = isSecureRequest(request.raw, transport?.trustProxy ?? (() => false));
     if (secure && hsts) reply.header("strict-transport-security", hsts);
     if (transport?.requireTls && !secure && !isHealthCheck(request.url)) {
       throw new AppError(403, "https_required", "use https");
@@ -111,15 +111,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return { ok: true, ...deps.modes };
   });
 
-  const requireAuth = async (request: FastifyRequest, _reply: FastifyReply) => {
-    const token = bearerToken(request.headers.authorization);
-    if (!token) throw unauthorized("missing_token");
-    request.auth = await deps.tokens.verifyAccess(token);
-  };
+  const authenticate =
+    (checkSession: boolean): RequireAuth =>
+    async (request) => {
+      const token = bearerToken(request.headers.authorization);
+      if (!token) throw unauthorized("missing_token");
+      request.auth = await deps.tokens.verifyAccess(token, { checkSession });
+    };
+  const requireAuth = authenticate(false);
+  // Also requires the session to still exist: a device that just signed out can't register for pushes again with its
+  // unexpired access token.
+  const requireSession = authenticate(true);
 
   await app.register(authRoutes(deps, requireAuth), { prefix: "/v1/auth" });
   await app.register(meRoutes(deps, requireAuth), { prefix: "/v1/me" });
-  await app.register(deviceRoutes(deps, requireAuth), { prefix: "/v1/devices" });
+  await app.register(deviceRoutes(deps, requireSession), { prefix: "/v1/devices" });
   await app.register(roomRoutes(deps, requireAuth), { prefix: "/v1/rooms" });
   return app;
 }

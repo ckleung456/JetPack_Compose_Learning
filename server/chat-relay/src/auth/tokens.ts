@@ -45,6 +45,11 @@ export interface TokenServiceOptions {
    * (see SessionStore.rotate). Default 60 s; 0 turns the grace off.
    */
   refreshReuseGraceMs?: number;
+  /**
+   * Called after a session was revoked because its refresh token was reused, so the caller can forget that device's
+   * push registration and close its sockets.
+   */
+  onSessionRevoked?: (session: Session) => Promise<void>;
   now?: () => number;
 }
 
@@ -98,7 +103,10 @@ export class TokenService {
       this.options.refreshReuseGraceMs ?? 60_000
     );
     if (result.status === "invalid") throw unauthorized("invalid_refresh_token");
-    if (result.status === "reused") throw unauthorized("session_revoked", "refresh token reuse detected");
+    if (result.status === "reused") {
+      await this.options.onSessionRevoked?.(result.session);
+      throw unauthorized("session_revoked", "refresh token reuse detected");
+    }
     const user = await this.users.findById(result.session.userId);
     if (!user) {
       await this.sessions.revoke(result.session.sid);

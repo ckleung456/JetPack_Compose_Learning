@@ -25,6 +25,7 @@ import com.example.feature.auth.assistant.AuthAssistantSkill
 import com.example.feature.auth.ui.settings.ServerSettingsSection
 import com.example.presentation.settings.SettingsSection
 import okhttp3.OkHttpClient
+import com.example.network.HttpLogging
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -100,9 +101,7 @@ abstract class AuthFeatureModule {
                 .client(
                     client.newBuilder().apply {
                         if (BuildConfig.DEBUG) {
-                            addInterceptor(
-                                HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BASIC)
-                            )
+                            addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BASIC))
                         }
                     }.build()
                 )

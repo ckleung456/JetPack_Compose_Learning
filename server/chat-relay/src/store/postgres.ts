@@ -305,6 +305,10 @@ class PgDeviceStore implements DeviceStore {
     await this.pool.query("DELETE FROM devices WHERE user_id = $1 AND device_id = $2", [userId, deviceId]);
   }
 
+  async removeAllForUser(userId: string): Promise<void> {
+    await this.pool.query("DELETE FROM devices WHERE user_id = $1", [userId]);
+  }
+
   async removeToken(userId: string, token: string): Promise<void> {
     await this.pool.query("DELETE FROM devices WHERE user_id = $1 AND push_token = $2", [userId, token]);
   }

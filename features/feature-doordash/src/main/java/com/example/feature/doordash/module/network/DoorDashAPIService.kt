@@ -5,6 +5,7 @@ import com.example.feature.doordash.BuildConfig
 import com.google.gson.GsonBuilder
 import com.google.gson.Strictness
 import okhttp3.OkHttpClient
+import com.example.network.HttpLogging
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -18,7 +19,9 @@ class DoorDashAPIService @Inject constructor(
     fun provideService(): DoorDashAPIs = Retrofit.Builder()
         .client(
             OkHttpClient.Builder().apply {
-                addInterceptor(HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY))
+                if (BuildConfig.DEBUG) {
+                    addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
+                }
             }
                 .build()
         )

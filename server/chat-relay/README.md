@@ -137,22 +137,27 @@ All bodies are JSON. Errors are `{"error": {"code", "message"}}`, and a 429 carr
 |---|---|---|
 | `POST /v1/auth/register` `{email, password, displayName, deviceId}`, optional `Idempotency-Key` header | — | 201 + token bundle; 409 `email_taken`. See [Retries](#retries-and-idempotency) for the key |
 | `POST /v1/auth/login` `{email, password, deviceId}` | — | Token bundle; 401 `invalid_credentials` (same answer and timing for unknown emails). Replaces any session this device already had |
-| `POST /v1/auth/refresh` `{refreshToken}` | — | A new pair; the old refresh token stops working. Reusing a rotated token revokes that session (401), except for a retry within the grace period |
+| `POST /v1/auth/refresh` `{refreshToken}` | — | A new pair; the old refresh token stops working. Reusing a rotated token revokes that session (401), forgets its device's push token and closes its socket, except for a retry within the grace period |
 | `POST /v1/auth/logout` `{deviceId?}` | Bearer | Ends this session, removes the device's push token, closes its socket |
-| `POST /v1/auth/logout-all` | Bearer | Ends every session of the account; its access tokens stop working at once |
+| `POST /v1/auth/logout-all` | Bearer | Ends every session of the account; its access tokens stop working at once, and every push token of the account is forgotten |
 | `GET /v1/auth/session` | Bearer | The session the token belongs to |
 | `GET /v1/me`, `PATCH /v1/me {displayName}` | Bearer | The account; a new display name is used for the next messages |
-| `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer | Where to push for this install (`fcm`, `hms`, `jpush`) |
+| `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer, live session | Where to push for this install (`fcm`, `hms`, `jpush`). Refused (401) once the session signed out, even with an unexpired access token |
 | `DELETE /v1/devices/:deviceId` | Bearer | |
 | `PUT /v1/rooms/:roomId/membership {roomName}` → `{room}` | Bearer | Joins the room, creating it if needed (as the socket's `join`); `roomName` must match the id (`400 invalid_room`). 30 joins and leaves a minute per user |
 | `DELETE /v1/rooms/:roomId/membership` → 204 | Bearer | Leaves the room. The app uses these two to finish a pending join or leave in the background, without a socket |
 | `GET /healthz`, `GET /readyz` | — | Liveness; readiness and modes |
-| `GET /ws` (upgrade) | Bearer header, or `?access_token=` | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
+| `GET /ws` (upgrade) | Bearer header (in development also `?access_token=`, which production refuses because URLs end up in access logs) | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
 
 A token bundle is `{tokenType, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt, user, yelp}`, with times
 in epoch milliseconds. The access token lives 15 minutes (`ACCESS_TTL_S`) and the refresh token 30 days
 (`REFRESH_TTL_S`). `yelp` is `{apiKey, expiresAt}` when `YELP_API_KEY` is set, or null. Handing a third-party key to
 clients is a demo shortcut. In production, proxy Yelp through the server or mint short-lived credentials.
+
+**Pushes go only to signed-in installs.** A push registration counts while its device still has a session: a device
+signed out by `logout-all`, by refresh-token reuse or by its session expiring gets no more pushes (they carry the
+message text), and its registration is deleted when the next push finds it. The app registers again after every
+sign-in and app start. Anonymous mode, which has no sessions, pushes to every registered install as before.
 
 Rate limits: 60 requests/min per IP overall; login 5/min per IP and email (and 20/min per IP); register 3/min per IP;
 refresh 10/min; WebSocket connects 30/min per IP; chat sends 20 per user and 200 per room every 10 s. An over-limit
@@ -190,7 +195,7 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 | `REFRESH_REUSE_GRACE_S` | `60` | How long a just-rotated refresh token may be sent again (a retry after a lost response). `0` turns it off |
 | `YELP_API_KEY` | blank | Sent to signed-in apps for the Business tab |
 | `AUTH_REQUIRED` | `true` | `false` restores the old anonymous mode (the user id comes from `hello`). SQLite only, never in production |
-| `TRUST_PROXY` | `false` | Behind a reverse proxy: trust `X-Forwarded-For` for the client IP, and `X-Forwarded-Proto` for whether the client used TLS |
+| `TRUST_PROXY` | `false` | Behind a reverse proxy: which proxies to believe about the client IP (`X-Forwarded-For`) and whether the client used TLS (`X-Forwarded-Proto`). Their count (`1`), or their addresses and ranges (`10.0.0.0/8,127.0.0.1`). `true` trusts every hop, so clients can fake their IP: development only, refused in production. See [Behind a proxy](#behind-a-proxy) |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | blank | PEM certificate chain and key: serve `https://` and `wss://` from this process. Set both or neither |
 | `HSTS_MAX_AGE_S` | `15552000` (180 days) | `Strict-Transport-Security` max-age on every response over TLS. `0` sends none |
 | `SCRYPT_COST` | `32768` | scrypt N |
@@ -200,12 +205,36 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 ## TLS
 
 In production (`NODE_ENV=production`) the server **refuses to start on plain HTTP**: it needs either its own
-certificate (`TLS_CERT_PATH` + `TLS_KEY_PATH`) or `TRUST_PROXY=true` behind a reverse proxy that terminates TLS (the
+certificate (`TLS_CERT_PATH` + `TLS_KEY_PATH`) or `TRUST_PROXY` set to a reverse proxy that terminates TLS (the
 recommended setup: the proxy renews certificates). It then also **refuses any request or WebSocket upgrade that didn't
-come over TLS** (`403 https_required`), judged by its own socket or, behind the proxy, by the first
-`X-Forwarded-Proto` value, so a proxy that forwards plain traffic by mistake fails loudly. `/healthz` and `/readyz`
+come over TLS** (`403 https_required`), judged by its own socket or, for a request that came from the trusted proxy,
+by the `X-Forwarded-Proto` value that proxy set, so a proxy that forwards plain traffic by mistake fails loudly. `/healthz` and `/readyz`
 are exempt, for load balancers that probe over plain HTTP. Every response over TLS carries
 `Strict-Transport-Security`. Development keeps plain HTTP.
+
+### Behind a proxy
+
+Set `TRUST_PROXY` to the proxies in front, so per-IP rate limits see the real client and the TLS check believes the
+proxy, and nobody else:
+
+| Setup | `TRUST_PROXY` |
+|---|---|
+| One proxy (nginx, Caddy, a load balancer) | `1`, or its address, e.g. `10.0.0.4` |
+| A CDN in front of a load balancer | `2` |
+| Proxies in a private network | their range, e.g. `10.0.0.0/8` |
+
+The server walks `X-Forwarded-For` from the right, believing only the entries the trusted proxies added: a client
+that sends its own `X-Forwarded-For: 1.2.3.4` still counts as its real address. A request that reaches the port
+directly, not through a listed proxy, can't claim https with `X-Forwarded-Proto`. Prefer addresses over a count when
+the port can be reached from outside the proxy, and keep it firewalled to the proxy either way. nginx:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header Upgrade $http_upgrade;     # the WebSocket
+proxy_set_header Connection "upgrade";
+proxy_read_timeout 60s;                     # above the app's 20 s ping
+```
 
 The app pins the server's **public key**, so renew certificates with the same key (`certbot --reuse-key`; Caddy keeps
 its key), and see the app's [TLS and certificate pinning](../../docs/features/auth.md#tls-and-certificate-pinning) for
@@ -249,8 +278,8 @@ docker run -p 8080:8080 -v chat-data:/data --env-file .env -e NODE_ENV=productio
 
 Put it behind TLS (see [TLS](#tls); with `NODE_ENV=production` it won't start otherwise) and build the app's release
 with `RELEASE_API_BASE_URL=https://your-host/`, `RELEASE_CHAT_RELAY_WS_URL=wss://your-host/ws` and
-`RELEASE_SERVER_PINS=<live key>,<spare key>`. Set `TRUST_PROXY=true` on the server behind a proxy, so it sees client
-IPs and schemes. The proxy must allow WebSocket upgrades and an idle timeout above the app's 20 s ping interval.
+`RELEASE_SERVER_PINS=<live key>,<spare key>`. Set `TRUST_PROXY` to that proxy (see [Behind a proxy](#behind-a-proxy)), so
+the server sees client IPs and schemes. The proxy must allow WebSocket upgrades and an idle timeout above the app's 20 s ping interval.
 
 **Mainland China:** FCM is not reachable from devices in mainland China; those Huawei phones use HMS Push Kit, which
 this server calls. The app's WebSocket must also be reachable from China, so host the server where it is (for example

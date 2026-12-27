@@ -87,7 +87,7 @@ Features never depend on each other: they share contracts through their `-api` m
 
 ## Build & run
 
-Requirements: Android Studio with AGP 9.4 support, JDK 17+, Android SDK 37, and Node.js 22.13+ for the relay server ([details](docs/tech-stack.md)). Put the API endpoints and the Yelp key in a git-ignored `secrets.properties` or `local.properties` ([configuration](docs/configuration.md)).
+Requirements: Android Studio with AGP 9.4 support, JDK 17+, Android SDK 37, and Node.js 22.13+ for the relay server ([details](docs/tech-stack.md)). Put the API endpoints and the Yelp key in a git-ignored `secrets.properties` or `local.properties` ([configuration](docs/configuration.md)). The Yelp key goes into debug builds only; a release build gets it from the server.
 
 ```
 ./gradlew :app:assembleDebug

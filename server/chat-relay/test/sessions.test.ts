@@ -19,6 +19,26 @@ const sessionImpls: [string, (now?: () => number) => SessionStore][] = [["memory
 if (redis) sessionImpls.push(["redis", (now) => new RedisSessionStore(redis, now)]);
 
 describe.each(sessionImpls)("SessionStore (%s)", (_name, make) => {
+  it("lists each user's signed-in devices, leaving out revoked and expired sessions", async () => {
+    let now = Date.now();
+    const store = make(() => now);
+    const u = unique();
+    await store.create({ sid: `a-${u}`, userId: `u-${u}`, deviceId: "phone" }, `ha-${u}`, 60);
+    await store.create({ sid: `b-${u}`, userId: `u-${u}`, deviceId: "tablet" }, `hb-${u}`, 60);
+    await store.create({ sid: `c-${u}`, userId: `v-${u}`, deviceId: "laptop" }, `hc-${u}`, 1);
+
+    const before = await store.activeDeviceIds([`u-${u}`, `v-${u}`, `nobody-${u}`]);
+    expect([...before.get(`u-${u}`)!].sort()).toEqual(["phone", "tablet"]);
+    expect([...before.get(`v-${u}`)!]).toEqual(["laptop"]);
+    expect(before.get(`nobody-${u}`)!.size).toBe(0);
+
+    await store.revoke(`a-${u}`);
+    now += 2_000; // the laptop's 1 s session is over (the memory store; Redis expires it on its own clock)
+    const after = await store.activeDeviceIds([`u-${u}`]);
+    expect([...after.get(`u-${u}`)!]).toEqual(["tablet"]);
+    expect((await store.activeDeviceIds([])).size).toBe(0);
+  });
+
   it("rotates once, then detects reuse and kills the family", async () => {
     const store = make();
     const u = unique();
