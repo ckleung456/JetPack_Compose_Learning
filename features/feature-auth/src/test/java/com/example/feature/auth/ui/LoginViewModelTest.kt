@@ -12,7 +12,6 @@ import com.example.feature.auth.model.domain.BiometricPurpose
 import com.example.feature.auth.model.domain.LoginAction
 import com.example.feature.auth.model.domain.LoginEvent
 import com.example.feature.auth.ui.login.LoginViewModel
-import com.example.feature.auth.usecase.CheckLoginFormUseCase
 import com.example.presentation.biometric.BiometricPromptResult
 import com.example.presentation.model.UiText
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +49,6 @@ class LoginViewModelTest {
         return LoginViewModel(
             handle,
             graph.login(),
-            CheckLoginFormUseCase(),
             graph.enrollmentFlow(),
             graph.observeBiometric(),
             graph.prepareBiometricSignIn(),

@@ -26,6 +26,14 @@ object AuthValidation {
     fun isValidDisplayName(name: String) =
         name.isNotEmpty() && name.length <= MAX_DISPLAY_NAME_LENGTH
 
+    /** Whether the sign-in form can be sent: both fields filled. The fields are checked when it is. */
+    fun canSubmitLogin(email: String, password: String): Boolean =
+        email.isNotBlank() && password.isNotEmpty()
+
+    /** Whether the registration form can be sent: every field filled. The fields are checked when it is. */
+    fun canSubmitRegister(displayName: String, email: String, password: String): Boolean =
+        displayName.isNotBlank() && email.isNotBlank() && password.isNotEmpty()
+
     /** The first field that is invalid for registration, or null. */
     fun firstInvalid(email: String, password: String, displayName: String): AuthField? = when {
         !isValidDisplayName(displayName) -> AuthField.DISPLAY_NAME

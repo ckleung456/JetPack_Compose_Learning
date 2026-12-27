@@ -87,7 +87,7 @@ make the decisions:
 - `ObserveAppGateUseCase` decides what the app shows.
 - `SetServerModeUseCase` decides whether a switch is allowed. It returns only the saved mode, not a screen.
 - `BiometricOfferRule` decides whether to offer fingerprint sign-in.
-- `CheckLoginFormUseCase` / `CheckRegisterFormUseCase` decide whether a form can be sent.
+- `AuthValidation.canSubmitLogin` / `canSubmitRegister` decide whether a form can be sent (plain checks, not use cases).
 
 Observe use cases and command use cases stay separate. A screen's state comes from the observe use case, which
 follows changes from anywhere (another screen, the assistant, a session ending on the server). A command's output only

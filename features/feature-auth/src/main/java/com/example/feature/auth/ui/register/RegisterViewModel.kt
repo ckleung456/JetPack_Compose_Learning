@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.auth.model.domain.AuthValidation
 import com.example.feature.auth.model.domain.BiometricEnrollmentStep
 import com.example.feature.auth.model.domain.FormErrors
 import com.example.feature.auth.model.domain.RegisterAction
@@ -12,7 +13,6 @@ import com.example.feature.auth.model.domain.RegisterInput
 import com.example.feature.auth.model.domain.RegisterState
 import com.example.feature.auth.model.domain.toFormErrors
 import com.example.feature.auth.ui.common.BiometricEnrollmentFlow
-import com.example.feature.auth.usecase.CheckRegisterFormUseCase
 import com.example.feature.auth.usecase.RegisterUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
@@ -32,7 +32,6 @@ import javax.inject.Inject
 class RegisterViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val registerUseCase: RegisterUseCase,
-    private val checkRegisterFormUseCase: CheckRegisterFormUseCase,
     private val enrollment: BiometricEnrollmentFlow,
 ) : ViewModel() {
 
@@ -49,7 +48,7 @@ class RegisterViewModel @Inject constructor(
         )
             .let {
                 it.copy(
-                    canSubmit = checkRegisterFormUseCase(
+                    canSubmit = AuthValidation.canSubmitRegister(
                         it.displayName,
                         it.email,
                         it.password
@@ -115,7 +114,7 @@ class RegisterViewModel @Inject constructor(
         transform(current).let {
             it.copy(
                 canSubmit = !it.isSubmitting &&
-                        checkRegisterFormUseCase(
+                        AuthValidation.canSubmitRegister(
                             displayName = it.displayName,
                             email = it.email,
                             password = it.password
@@ -196,7 +195,7 @@ class RegisterViewModel @Inject constructor(
         it.copy(
             isSubmitting = submitting,
             errors = errors,
-            canSubmit = !submitting && checkRegisterFormUseCase(
+            canSubmit = !submitting && AuthValidation.canSubmitRegister(
                 it.displayName,
                 it.email,
                 it.password

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.biometric.BiometricChallenge
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.auth.model.domain.AuthValidation
 import com.example.feature.auth.model.domain.BiometricEnrollmentStep
 import com.example.feature.auth.model.domain.BiometricPurpose
 import com.example.feature.auth.model.domain.FormErrors
@@ -15,7 +16,6 @@ import com.example.feature.auth.model.domain.LoginState
 import com.example.feature.auth.model.domain.toFormErrors
 import com.example.feature.auth.ui.common.BiometricEnrollmentFlow
 import com.example.feature.auth.usecase.BiometricSignInUseCase
-import com.example.feature.auth.usecase.CheckLoginFormUseCase
 import com.example.feature.auth.usecase.LoginUseCase
 import com.example.feature.auth.usecase.ObserveBiometricSignInUseCase
 import com.example.feature.auth.usecase.PrepareBiometricSignInUseCase
@@ -37,7 +37,6 @@ import javax.inject.Inject
 class LoginViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val loginUseCase: LoginUseCase,
-    private val formUseCase: CheckLoginFormUseCase,
     private val enrollment: BiometricEnrollmentFlow,
     private val observeBiometricSignInUseCase: ObserveBiometricSignInUseCase,
     private val prepareBiometricSignInUseCase: PrepareBiometricSignInUseCase,
@@ -52,7 +51,7 @@ class LoginViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         LoginState(email = savedStateHandle[KEY_EMAIL] ?: "").let {
             it.copy(
-                canSubmit = formUseCase(
+                canSubmit = AuthValidation.canSubmitLogin(
                     it.email,
                     it.password
                 )
@@ -117,7 +116,7 @@ class LoginViewModel @Inject constructor(
         _state.update { current ->
             transform(current).let {
                 it.copy(
-                    canSubmit = !it.isSubmitting && formUseCase(it.email, it.password)
+                    canSubmit = !it.isSubmitting && AuthValidation.canSubmitLogin(it.email, it.password)
                 )
             }
         }
@@ -249,7 +248,7 @@ class LoginViewModel @Inject constructor(
         it.copy(
             isSubmitting = submitting,
             errors = errors,
-            canSubmit = !submitting && formUseCase(email = it.email, password = it.password)
+            canSubmit = !submitting && AuthValidation.canSubmitLogin(email = it.email, password = it.password)
         )
     }
 
