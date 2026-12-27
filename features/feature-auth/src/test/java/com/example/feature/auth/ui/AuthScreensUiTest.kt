@@ -10,6 +10,7 @@ import com.example.auth.mode.AppMode
 import com.example.feature.auth.model.domain.BiometricSetting
 import com.example.feature.auth.model.domain.ServerSettings
 import com.example.feature.auth.model.domain.ServerSettingsAction
+import com.example.feature.auth.model.domain.ServerSettingsDialog
 import com.example.feature.auth.model.domain.ServerSettingsState
 import com.example.feature.auth.ui.gate.ServerModeDialog
 import com.example.feature.auth.model.domain.tests.ServerModeTestTags
@@ -265,5 +266,48 @@ class AuthScreensUiTest {
             ),
             actions,
         )
+    }
+
+    private fun showServerSettings(state: ServerSettingsState, actions: MutableList<ServerSettingsAction>) =
+        compose.setContent {
+            MaterialTheme { ServerSettingsContent(state, onAction = { actions += it }) }
+        }
+
+    private val signedIn = ServerSettings(AppMode.SERVER, "https://chat.example.test/", "sam@example.test", BiometricSetting.OFF)
+
+    @Test
+    fun `server settings show why the server can't be used`() {
+        showServerSettings(
+            ServerSettingsState(
+                settings = signedIn.copy(mode = AppMode.LOCAL, email = null),
+                message = UiText.StringResource(R.string.settings_server_insecure, "https://chat.example.test/"),
+            ),
+            mutableListOf(),
+        )
+        compose.onNodeWithText("Can't verify the server at https://chat.example.test/", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `stopping the server asks first, and continue confirms`() {
+        val actions = mutableListOf<ServerSettingsAction>()
+        showServerSettings(ServerSettingsState(settings = signedIn, dialog = ServerSettingsDialog.ConfirmUseLocal), actions)
+
+        compose.onNodeWithText("Stop using the server?").assertIsDisplayed()
+        compose.onNodeWithText("This signs you out on this device", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag(ServerSettingsTestTags.CONFIRM).performClick()
+        assertEquals(listOf(ServerSettingsAction.OnDialogConfirm), actions)
+    }
+
+    @Test
+    fun `signing out everywhere asks first, and cancel dismisses`() {
+        val actions = mutableListOf<ServerSettingsAction>()
+        showServerSettings(
+            ServerSettingsState(settings = signedIn, dialog = ServerSettingsDialog.ConfirmSignOut(everywhere = true)),
+            actions,
+        )
+
+        compose.onNodeWithText("Every device signed in to this account is signed out", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf(ServerSettingsAction.OnDialogDismiss), actions)
     }
 }
