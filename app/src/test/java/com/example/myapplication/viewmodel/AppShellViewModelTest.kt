@@ -4,12 +4,13 @@ import app.cash.turbine.test
 import com.example.domain.assistant.AppDestination
 import com.example.feature.chat.api.ChatRoute
 import com.example.feature.country.api.CountryRoute
-import com.example.myapplication.viewmodel.ShellNavigationStep.Back
-import com.example.myapplication.viewmodel.ShellNavigationStep.Navigate
+import com.example.myapplication.model.domain.ShellNavigationStep.Back
+import com.example.myapplication.model.domain.ShellNavigationStep.Navigate
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
 import com.example.feature.chat.api.JoinedChatRooms
-import com.example.myapplication.usecase.CanOpenChatRoomUseCase
+import com.example.myapplication.usecase.OpenChatRoomUseCase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -35,7 +36,7 @@ class AppShellViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        viewModel = AppShellViewModel(bus, CanOpenChatRoomUseCase(rooms))
+        viewModel = AppShellViewModel(bus, OpenChatRoomUseCase(rooms))
     }
 
     @After
@@ -50,7 +51,10 @@ class AppShellViewModelTest {
         viewModel.deepLinkSteps.test {
             viewModel.onChatNotificationOpened("hiking club")
 
-            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))), awaitItem())
+            assertEquals(
+                listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))),
+                awaitItem()
+            )
         }
     }
 
@@ -119,20 +123,29 @@ class AppShellViewModelTest {
             viewModel.onChatNotificationOpened("book club")
 
             // Only the second link: the room still on this device.
-            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("book club"))), awaitItem())
+            assertEquals(
+                listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("book club"))),
+                awaitItem()
+            )
             expectNoEvents()
         }
     }
 
     @Test
-    fun `keeps a link that arrives before the UI collects, as when the notification starts the app`() = runTest {
-        // No route reported yet: the activity is still being created.
-        viewModel.onChatNotificationOpened("hiking club")
+    fun `keeps a link that arrives before the UI collects, as when the notification starts the app`() =
+        runTest {
+            // No route reported yet: the activity is still being created.
+            viewModel.onChatNotificationOpened("hiking club")
 
-        viewModel.deepLinkSteps.test {
-            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))), awaitItem())
+            viewModel.deepLinkSteps.test {
+                assertEquals(
+                    listOf(
+                        Navigate(ChatRoute.Rooms),
+                        Navigate(ChatRoute.Room("hiking club"))
+                    ), awaitItem()
+                )
+            }
         }
-    }
 
     @Test
     fun `a second link before the shell reports back builds on the first`() = runTest {
@@ -141,10 +154,39 @@ class AppShellViewModelTest {
         viewModel.onChatNotificationOpened("book club")
 
         viewModel.deepLinkSteps.test {
-            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))), awaitItem())
+            assertEquals(
+                listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))),
+                awaitItem()
+            )
             assertEquals(listOf(Back, Navigate(ChatRoute.Room("book club"))), awaitItem())
             // The third is the room the second already opens.
             expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `links stay in the order they were tapped when checking a room takes a while`() = runTest {
+        // On a device the check is a database query, so it suspends; the first one here waits for the gate.
+        val gate = CompletableDeferred<Unit>()
+        val slowFirst = object : JoinedChatRooms {
+            override suspend fun isJoined(roomId: String): Boolean {
+                if (roomId == "hiking club") gate.await()
+                return roomId in joined
+            }
+        }
+        val viewModel = AppShellViewModel(bus, OpenChatRoomUseCase(slowFirst))
+
+        viewModel.deepLinkSteps.test {
+            viewModel.onChatNotificationOpened("hiking club")
+            viewModel.onChatNotificationOpened("book club")
+            expectNoEvents() // the second waits for the first
+
+            gate.complete(Unit)
+            assertEquals(
+                listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))),
+                awaitItem()
+            )
+            assertEquals(listOf(Back, Navigate(ChatRoute.Room("book club"))), awaitItem())
         }
     }
 
@@ -157,7 +199,10 @@ class AppShellViewModelTest {
             viewModel.onRouteChanged(CountryRoute.Countries)
             viewModel.onChatNotificationOpened("hiking club")
 
-            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))), awaitItem())
+            assertEquals(
+                listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("hiking club"))),
+                awaitItem()
+            )
         }
     }
 
