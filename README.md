@@ -10,11 +10,11 @@ A native Android app built with Jetpack Compose, showcasing a multi-module archi
 Around them:
 
 - **Chat.** An app-wide chat (a floating button with an unread badge) lets people create, search for and join rooms by name and message each other in real time. Push arrives while the app is in the background: FCM, Huawei HMS, and JPush for Xiaomi, OPPO, vivo, Honor and Meizu phones in mainland China.
-- **Relay server and sign in.** Chat runs on a small relay server in `server/chat-relay`. The server also provides **accounts**: sign in and registration, encrypted tokens with silent refresh, and fingerprint sign-in. On first launch the app asks whether that server is running. Without it, the app works with no sign in and chat stays on the device.
+- **Relay server and sign in.** Chat runs on a small relay server in `server/chat-relay`. The server also provides **accounts**: sign in and registration, encrypted tokens with silent refresh, and fingerprint sign-in. On first launch the app asks whether that server is running. Without it, the app works with no sign in and chat stays on the device. Staging and release builds reach the server only over TLS and **pin its public key**; debug builds allow plain HTTP to a server on the local network only.
 - **Assistant.** An app-wide in-app assistant (a second floating button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**.
 - **Settings.** A settings screen, opened from the gear in every top bar, collects the server, account and video options.
 
-It's structured as a playground for modern Android patterns: Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, OkHttp WebSockets, FCM/HMS push, AndroidX Biometric, Play Services location, and a layered set of shared core modules.
+It's structured as a playground for modern Android patterns: Navigation 3, Hilt, Room, DataStore, Paging 3, Media3, Retrofit/Flow, OkHttp WebSockets with certificate pinning, WorkManager, FCM/HMS push, AndroidX Biometric, Play Services location, and a layered set of shared core modules.
 
 | Without the server | With the server |
 | :---: | :---: |
@@ -41,13 +41,13 @@ More screens are in the [screenshots gallery](docs/screenshots.md).
 ```
 MyApplication/
 ├── build-logic/             # Included build with the Gradle convention plugins and module dependency rules
-├── app/                     # Application shell: DI wiring, Room DB, top-level navigation, theme, app gate, app shell ↔ assistant bridge
+├── app/                     # Application shell: DI wiring, Room DB, top-level navigation, theme, app gate, app shell ↔ assistant bridge, server and network security config per build type
 ├── core/
 │   ├── domain/              # Pure contracts: Result/EmptyResult, DataError/Kind, UseCaseOutputWithStatus, LocationAddressProvider, assistant contracts
 │   ├── network/             # Retrofit FlowErrorHandlingCallAdapterFactory + typed RetrofitException, NetworkMonitor (connectivity)
 │   ├── presentation/        # Compose components, UIState, error mapping, location permission requester, Navigation 3 plumbing, settings section contract, biometric prompt
 │   ├── push/                # Push channels: FCM, HMS Push Kit or JPush (Chinese phone brands) picked per device, PushMessageHandler multibinding
-│   ├── auth/                # Server mode, session: encrypted token store, in-memory tokens, refresh (interceptor + authenticator), fingerprint credential store, sign-out hooks
+│   ├── auth/                # Server mode, server config with certificate pins, session: encrypted token store, in-memory tokens, refresh (interceptor + authenticator), fingerprint credential store, sign-out hooks
 │   ├── shared-lib/          # FlowUseCase, ObserveAsEvents, location permission helpers, utilities, AssistantCommandBus, text matching, SharedPreferences/DataStore providers
 │   └── location/            # FusedLocationAddressProvider (Play Services + Geocoder) and its Hilt LocationModule
 └── features/
@@ -81,7 +81,7 @@ Features never depend on each other: they share contracts through their `-api` m
 | Business | Yelp pizza and beer places near an address or the device location, with filters, search, likes (DataStore) kept in sync between list and detail | [docs/features/business.md](docs/features/business.md) |
 | Videos | TikTok-style vertical feed on ExoPlayer: paging with a load-more page, preloading with two switchable engines (Media3 PreloadManager or a 3-player pool), shared disk cache, saved autoplay setting, fullscreen in landscape | [docs/features/videos.md](docs/features/videos.md) |
 | Auth | Asks on first launch whether the local server runs; without it the app works with no sign in. With it: email + password sign in and registration (the display name is the chat name), fingerprint sign-in when the session ends, tokens encrypted at rest and kept in memory with silent refresh, sign out and sign out of all devices | [docs/features/auth.md](docs/features/auth.md) |
-| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, and FCM/HMS/JPush push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
+| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, joins and leaves made offline kept pending and retried (on reconnect, and in the background with WorkManager), and FCM/HMS/JPush push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
 | Settings | Opened from the gear in every top bar: Server & account (server mode, fingerprint sign-in, sign out) and Videos (autoplay, playback engine), each section contributed by its feature | [docs/features/settings.md](docs/features/settings.md) |
 | Assistant | On-device chat that understands free-form requests and drives every feature; the same functions are exposed to system agents as AppFunctions | [docs/features/assistant.md](docs/features/assistant.md) |
 
@@ -94,6 +94,16 @@ Requirements: Android Studio with AGP 9.4 support, JDK 17+, Android SDK 37, and 
 ```
 
 Or open the project in Android Studio and run the `app` configuration.
+
+### Build types
+
+| Build type | Server | Network |
+| --- | --- | --- |
+| `debug` | `AUTH_API_BASE_URL`, `CHAT_RELAY_WS_URL` (default: the local server at `10.0.2.2:8080`) | Plain HTTP allowed only to local addresses (emulator host, loopback, private IPs, `.local`/`.lan` names); a public `http://` host fails the build |
+| `staging` | `STAGING_*` (default: `https://10.0.2.2:8443/`) | Debuggable, but like release on the network: TLS only, pinned keys; can trust a local test CA |
+| `release` | `RELEASE_API_BASE_URL`, `RELEASE_CHAT_RELAY_WS_URL`, `RELEASE_SERVER_PINS` (no defaults) | TLS only, pinned keys. Won't package without https/wss URLs and at least two pins (the live key and a spare) |
+
+The settings come from `-P` Gradle properties (e.g. CI secrets), `local.properties`, or `local.defaults.properties`. See [TLS and certificate pinning](docs/features/auth.md#tls-and-certificate-pinning) for the pins, rotating keys, and trying staging against a local TLS server.
 
 ### Running the server locally
 
@@ -123,7 +133,7 @@ npm run peer -- --anonymous --room "Test" --name Alex   # optional second user, 
 
 The log then shows `auth=anonymous`. This mode works with the SQLite store only, and the server refuses it in production. With the default `AUTH_REQUIRED=true`, an app that answered **No** stays offline in chat. See [Chat without the server](docs/features/chat.md#without-the-server).
 
-For a phone on USB, troubleshooting, things to try and resetting, see [Testing locally with the relay server](docs/features/chat.md#testing-locally-with-the-relay-server).
+For a phone on USB or the same Wi-Fi, troubleshooting, things to try and resetting, see [Testing locally with the relay server](docs/features/chat.md#testing-locally-with-the-relay-server).
 
 ## Testing
 

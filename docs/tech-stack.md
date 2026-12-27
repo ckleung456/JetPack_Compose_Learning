@@ -23,7 +23,8 @@
 | Biometrics | AndroidX Biometric (fingerprint sign-in) | 1.1.0 |
 | Video | Media3 (ExoPlayer, HLS, datasource, database, ui-compose) | 1.11.1 |
 | Paging | Paging 3 (runtime, compose, testing) | 3.5.3 |
-| Networking | Retrofit / OkHttp (incl. WebSocket) | 3.0.0 / 4.12.0 |
+| Networking | Retrofit / OkHttp (incl. WebSocket, certificate pinning; okhttp-tls in tests) | 3.0.0 / 4.12.0 |
+| Background work | WorkManager / AndroidX Hilt Work (pending join/leave retries) | 2.10.1 / 1.3.0 |
 | Push | Firebase Cloud Messaging (BOM) / HMS Push Kit / JPush (+ Xiaomi, OPPO, vivo, Honor, Meizu plugins) | 34.0.0 / 6.12.0.300 / 6.3.1 |
 | Images | Coil | 3.4.0 |
 | Async | Kotlin Coroutines (+ Play Services) | 1.11.0 |

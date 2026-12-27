@@ -10,10 +10,13 @@ The server behind the app's accounts and chat (`features/feature-auth`, `feature
   sync cursor;
 - sends a push (FCM, HMS Push Kit for Huawei phones without Google Play services, or JPush for
   Xiaomi/OPPO/vivo/Honor/Meizu phones in mainland China) to every device of members who have no open connection;
-- rate-limits REST calls and chat sends.
+- rate-limits REST calls and chat sends;
+- in production, serves only over TLS (its own certificate, or behind a TLS proxy) and refuses plain HTTP; see
+  [TLS](#tls). The app pins the server's public key.
 
-The wire protocol (v3) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. v2 apps keep
-working; they just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`).
+The wire protocol (v4) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. Older apps keep
+working: v2 apps just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`), and only a hello that says
+v >= 4 gets the v4 `welcome` (see [Retries](#retries-and-idempotency)).
 
 ## Fan-out
 
@@ -74,9 +77,22 @@ npm run peer -- --room "Test" --name Alex
 (`--env-file-if-exists`).
 
 The Android emulator reaches the server at `10.0.2.2:8080`. These are the app's defaults: `AUTH_API_BASE_URL=http://10.0.2.2:8080/`
-and `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws`. For a phone on USB:
-1. Run `adb reverse tcp:8080 tcp:8080`.
-2. Set `AUTH_API_BASE_URL=http://localhost:8080/` and `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` in the app's `local.properties`.
+and `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws`. For a phone:
+- **On USB:** run `adb reverse tcp:8080 tcp:8080`, then set `AUTH_API_BASE_URL=http://localhost:8080/` and
+  `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` in the app's `local.properties`.
+- **On the same Wi-Fi:** set both URLs to your computer's local IP (e.g. `http://192.168.1.20:8080/` and
+  `ws://192.168.1.20:8080/ws`); the server listens on every interface. The debug build allows plain HTTP only to local
+  addresses like this one, and won't build with a public host over `http://`.
+
+### Over TLS, for the app's staging build
+
+```sh
+npm run tls:dev                                   # once: a test CA, a certificate for 10.0.2.2/127.0.0.1/localhost and a spare key in certs/
+TLS_CERT_PATH=certs/server.crt TLS_KEY_PATH=certs/server.key PORT=8443 npm run dev
+```
+
+`tls:dev` prints the `STAGING_SERVER_PINS` and `STAGING_CA_CERT` lines for the app's `local.properties`; then
+`./gradlew :app:installStaging`. See [TLS and certificate pinning](../../docs/features/auth.md#tls-and-certificate-pinning).
 
 The full step-by-step guide is in [docs/features/chat.md](../../docs/features/chat.md#testing-locally-with-the-relay-server).
 
