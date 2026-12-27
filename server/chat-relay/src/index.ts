@@ -1,15 +1,16 @@
 import { loadConfig } from "./config.js";
+import { behindProxy as proxied } from "./http/proxy.js";
 import { createRelay } from "./server.js";
 
 const config = loadConfig();
 const relay = await createRelay(config);
 const { db, redis, jwt, push } = relay.modes;
 console.log(`Modes: db=${db} redis=${redis} jwt=${jwt} push=${push} auth=${config.authRequired ? "required" : "anonymous"}`);
-if (config.yelpApiKey === undefined) console.log("Yelp: no YELP_API_KEY; clients use their built-in key");
+if (config.yelpApiKey === undefined) console.log("Yelp: no YELP_API_KEY; only debug builds of the app have a key of their own");
 
 await relay.app.listen({ port: config.port, host: "0.0.0.0" });
 const scheme = relay.tls ? "https" : "http";
-const behindProxy = !relay.tls && config.trustProxy ? ", TLS at the proxy" : "";
+const behindProxy = !relay.tls && proxied(config.trustProxy) ? ", TLS at the proxy" : "";
 console.log(`chat-relay listening on ${scheme}://0.0.0.0:${config.port}${behindProxy} (REST /v1, WebSocket /ws)`);
 
 let closing = false;

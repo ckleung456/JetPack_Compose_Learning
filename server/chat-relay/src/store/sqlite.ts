@@ -358,6 +358,10 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     this.db.prepare("DELETE FROM devices WHERE user_id = ? AND device_id = ?").run(userId, deviceId);
   }
 
+  async removeAllForUser(userId: string): Promise<void> {
+    this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
+  }
+
   async removeToken(userId: string, token: string): Promise<void> {
     this.db.prepare("DELETE FROM devices WHERE user_id = ? AND token = ?").run(userId, token);
   }

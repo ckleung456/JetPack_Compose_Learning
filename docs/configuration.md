@@ -9,7 +9,7 @@ API base URLs and API keys are injected as `BuildConfig` fields via the [Secrets
 | `COUNTRY_SERVER_ENDPOINT` | `feature-country` |
 | `DOORDASH_SERVER_ENDPOINT` | `feature-doordash` |
 | `YELP_SERVER_ENDPOINT` | `feature-business` |
-| `YELP_API_TOKEN` | `feature-business` (`AuthInterceptor`). A dev-only fallback, used only when the server sends no Yelp key with the session |
+| `YELP_API_TOKEN` | `feature-business` (`AuthInterceptor`), **debug builds only** (and the app's staging build, which uses the modules' debug variant). A fallback for when the server sends no Yelp key with the session. Release builds carry an empty value, and fail to build if it ever has one (see below) |
 | `AUTH_API_BASE_URL`, `CHAT_RELAY_WS_URL` | `app` (debug builds) → `ServerConfig`: the relay server's REST base and WebSocket URL. They default to `http://10.0.2.2:8080/` and `ws://10.0.2.2:8080/ws` (a local server, seen from the emulator) in the committed `local.defaults.properties` |
 | `STAGING_API_BASE_URL`, `STAGING_CHAT_RELAY_WS_URL`, `STAGING_SERVER_PINS`, `STAGING_CA_CERT` | `app` (staging builds): the server over TLS, its pinned keys, and a local test CA to trust. The URLs default to `https://10.0.2.2:8443/` and `wss://10.0.2.2:8443/ws`. See [TLS and certificate pinning](features/auth.md#tls-and-certificate-pinning) |
 | `RELEASE_API_BASE_URL`, `RELEASE_CHAT_RELAY_WS_URL`, `RELEASE_SERVER_PINS` | `app` (release builds): the production server and its pinned keys. No defaults: a release build won't package without them. They can also come from Gradle properties (`-P…` or `ORG_GRADLE_PROJECT_…`, e.g. CI secrets) |
@@ -25,7 +25,9 @@ YELP_SERVER_ENDPOINT=https://api.yelp.com/v3/
 YELP_API_TOKEN=your-yelp-fusion-api-key
 ```
 
-`YELP_API_TOKEN` and the push keys are real credentials. Keep them only in the git-ignored properties file, never in source code. Chat and sign-in on the emulator need no setting: just start the local server (see [Running the server locally](../README.md#running-the-server-locally)).
+`YELP_API_TOKEN` and the push keys are real credentials. Keep them only in the git-ignored properties file, never in source code.
+
+Anything in a release `BuildConfig` can be read out of the APK, so `YELP_API_TOKEN` is a *debug-only secret* (`DEBUG_ONLY_SECRETS` in `build-logic/.../DebugOnlySecrets.kt`): the secrets plugin leaves it out of every feature's `BuildConfig`, `feature-business` sets it for its debug build only, and each feature's `check<Variant>DebugOnlySecrets` task fails a release build that has a value for it (naming the key, never printing it). A release build's Business tab works only with the key the server sends (`YELP_API_KEY` on the server). Chat and sign-in on the emulator need no setting: just start the local server (see [Running the server locally](../README.md#running-the-server-locally)).
 
 ## Permissions
 

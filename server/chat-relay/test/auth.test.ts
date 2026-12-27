@@ -319,7 +319,7 @@ describe("auth API (fallback mode)", () => {
 describe("startup guards", () => {
   it("refuses mock tokens in production", async () => {
     // trustProxy: past the TLS check (see tls.test.ts), to the token one.
-    await expect(createRelay(testConfig({ production: true, trustProxy: true }), { push: nopush })).rejects.toThrow(/mock tokens/);
+    await expect(createRelay(testConfig({ production: true, trustProxy: 1 }), { push: nopush })).rejects.toThrow(/mock tokens/);
   });
 
   it("uses real signed JWTs when a secret is set", async () => {

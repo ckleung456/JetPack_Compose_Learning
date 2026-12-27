@@ -8,6 +8,7 @@ import { LIMITS_RATE, type RateLimiter } from "../ratelimit/index.js";
 import type { UserStore } from "../store/types.js";
 import { AppError } from "../util/errors.js";
 import { bearerToken } from "./app.js";
+import type { TrustFn } from "./proxy.js";
 import { isSecureRequest } from "./tls.js";
 
 export interface WsDeps {
@@ -20,7 +21,12 @@ export interface WsDeps {
   clientIp: (req: IncomingMessage) => string;
   /** Production: refuse upgrades that didn't come over TLS (wss://, directly or through the trusted proxy). */
   requireTls?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: TrustFn;
+  /**
+   * Accept the token as `?access_token=` (development only). URLs end up in proxy and server access logs, so in
+   * production the token must come in the Authorization header, which the app always uses.
+   */
+  allowQueryToken?: boolean;
 }
 
 /**
@@ -28,7 +34,7 @@ export interface WsDeps {
  * socket exists, so an unauthenticated client gets a plain 401 and never a socket:
  *
  *   Authorization: Bearer <access token>        (the app)
- *   /ws?access_token=<access token>             (fallback for clients that can't set headers, e.g. browsers)
+ *   /ws?access_token=<access token>             (development only: clients that can't set headers, e.g. browsers)
  *
  * The socket is closed with code 4401 when the token expires or the account signs out; the app then refreshes its
  * token and reconnects.
@@ -39,7 +45,7 @@ export function attachWebSocket(server: Server | HttpsServer, deps: WsDeps): Web
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname !== "/ws") return reject(socket, 404, "Not Found");
-    if (deps.requireTls && !isSecureRequest(req, deps.trustProxy ?? false)) return reject(socket, 403, "Forbidden");
+    if (deps.requireTls && !isSecureRequest(req, deps.trustProxy ?? (() => false))) return reject(socket, 403, "Forbidden");
 
     authenticate(req, url, deps)
       .then((auth) => {
@@ -63,7 +69,8 @@ async function authenticate(req: IncomingMessage, url: URL, deps: WsDeps): Promi
   const decision = await deps.limiter.hit(`ws:${deps.clientIp(req)}`, LIMITS_RATE.connectsPerMinute, 60_000);
   if (!decision.allowed) throw new AppError(429, "rate_limited");
 
-  const token = bearerToken(req.headers.authorization) ?? url.searchParams.get("access_token") ?? undefined;
+  const fromQuery = deps.allowQueryToken ? url.searchParams.get("access_token") : null;
+  const token = bearerToken(req.headers.authorization) ?? fromQuery ?? undefined;
   if (!token) {
     if (deps.authRequired) throw new AppError(401, "missing_token");
     return null; // anonymous mode: identity comes from hello

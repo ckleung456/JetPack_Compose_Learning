@@ -9,6 +9,7 @@ import { MemorySessionStore, RedisSessionStore } from "./auth/sessions.js";
 import { TokenService } from "./auth/tokens.js";
 import { buildApp } from "./http/app.js";
 import { attachWebSocket } from "./http/ws.js";
+import { forwardedFor } from "./http/proxy.js";
 import { loadTransport } from "./http/tls.js";
 import { Hub } from "./hub.js";
 import { connectRedis } from "./infra/redis.js";
@@ -74,6 +75,11 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     refreshTtlS: config.refreshTtlS,
     refreshReuseGraceMs: config.refreshReuseGraceS * 1000,
     yelpApiKey: config.yelpApiKey,
+    // A leaked refresh token killed this session: its device gets no more pushes, and its sockets close.
+    onSessionRevoked: async (session) => {
+      await stores.devices.removeDevice(session.userId, session.deviceId);
+      hub.closeUser(session.userId, session.sid);
+    },
   });
   const push = overrides.push ?? pushFromEnv();
 
@@ -88,6 +94,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     limiter,
     members,
     authRequired: config.authRequired,
+    // With accounts, pushes go only to devices that are still signed in. Anonymous mode has no sessions.
+    activeDevices: config.authRequired ? (userIds) => sessions.activeDeviceIds(userIds) : undefined,
     largeRoomMembers: config.largeRoomMembers,
     pushCoalesceMs: config.pushCoalesceMs,
     now: overrides.now,
@@ -108,15 +116,12 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     hub,
     modes,
     readiness: redis ? async () => void (await redis.ping()) : undefined,
-    trustProxy: config.trustProxy,
     transport,
     now: overrides.now,
     logger: overrides.logger,
   });
-  const clientIp = (req: IncomingMessage) => {
-    const forwarded = config.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "";
-    return forwarded || req.socket.remoteAddress || "unknown";
-  };
+  // The same address Fastify's request.ip gives REST (both use transport.trustProxy).
+  const clientIp = (req: IncomingMessage) => forwardedFor(req, transport.trustProxy).client;
   const wss = attachWebSocket(app.server, {
     hub,
     tokens,
@@ -125,7 +130,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     authRequired: config.authRequired,
     clientIp,
     requireTls: transport.requireTls,
-    trustProxy: config.trustProxy,
+    trustProxy: transport.trustProxy,
+    allowQueryToken: !config.production,
   });
 
   return {

@@ -39,6 +39,11 @@ export interface SessionStore {
   revokeDevice(userId: string, deviceId: string): Promise<string[]>;
   /** Revokes every session of the user and stores [newVersion] as their token version. Returns the revoked sids. */
   revokeAll(userId: string, newVersion: number): Promise<string[]>;
+  /**
+   * For each of [userIds], the device ids it has a live session on. A push registration counts only while its device
+   * is in this set: a device signed out by logout-all, by refresh-token reuse or by its session expiring is left out.
+   */
+  activeDeviceIds(userIds: string[]): Promise<Map<string, Set<string>>>;
   /** The user's cached token version, or null when unknown (then the database is asked and the value cached). */
   getVersion(userId: string): Promise<number | null>;
   setVersion(userId: string, version: number): Promise<void>;
@@ -145,6 +150,20 @@ redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
 return sids
 `;
 
+// KEYS = usess:{uid}...; returns, per key, the device ids of the sessions that still exist (expired sids are dropped).
+const ACTIVE_DEVICES = `
+local out = {}
+for i, key in ipairs(KEYS) do
+  local devices = {}
+  for _, sid in ipairs(redis.call('SMEMBERS', key)) do
+    local d = redis.call('HGET', 'sess:' .. sid, 'deviceId')
+    if d then table.insert(devices, d) else redis.call('SREM', key, sid) end
+  end
+  out[i] = devices
+end
+return out
+`;
+
 const GET = `return redis.call('GET', KEYS[1])`;
 const SET_EX = `redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1`;
 const EXISTS = `return redis.call('EXISTS', KEYS[1])`;
@@ -197,6 +216,15 @@ export class RedisSessionStore implements SessionStore {
 
   async revokeAll(userId: string, newVersion: number): Promise<string[]> {
     return (await this.redis.eval(REVOKE_ALL, 2, `usess:${userId}`, `uver:${userId}`, newVersion, VERSION_TTL_S)) as string[];
+  }
+
+  async activeDeviceIds(userIds: string[]): Promise<Map<string, Set<string>>> {
+    const result = new Map<string, Set<string>>();
+    if (userIds.length === 0) return result;
+    const keys = userIds.map((id) => `usess:${id}`);
+    const lists = ((await this.redis.eval(ACTIVE_DEVICES, keys.length, ...keys)) as string[][] | null) ?? [];
+    userIds.forEach((id, i) => result.set(id, new Set(lists[i] ?? [])));
+    return result;
   }
 
   async getVersion(userId: string): Promise<number | null> {
@@ -298,6 +326,19 @@ export class MemorySessionStore implements SessionStore {
     this.byUser.delete(userId);
     this.versions.set(userId, newVersion);
     return sids;
+  }
+
+  async activeDeviceIds(userIds: string[]): Promise<Map<string, Set<string>>> {
+    const result = new Map<string, Set<string>>();
+    for (const userId of userIds) {
+      const devices = new Set<string>();
+      for (const sid of this.byUser.get(userId) ?? []) {
+        const family = this.live(this.sessions, sid);
+        if (family) devices.add(family.session.deviceId);
+      }
+      result.set(userId, devices);
+    }
+    return result;
   }
 
   async getVersion(userId: string): Promise<number | null> {

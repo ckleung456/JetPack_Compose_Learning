@@ -5,6 +5,7 @@ import com.example.feature.country.BuildConfig
 import com.google.gson.GsonBuilder
 import com.google.gson.Strictness
 import okhttp3.OkHttpClient
+import com.example.network.HttpLogging
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -18,7 +19,8 @@ class CountryApiService @Inject constructor(
     fun provideService(): CountryApis = Retrofit.Builder()
         .client(
             OkHttpClient.Builder().apply {
-                addInterceptor(HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY))
+                // Debug builds only: release builds don't write traffic to logcat.
+                if (BuildConfig.DEBUG) addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
             }
                 .build()
         )
