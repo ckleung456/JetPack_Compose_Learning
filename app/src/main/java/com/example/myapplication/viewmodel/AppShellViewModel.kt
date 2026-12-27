@@ -1,15 +1,18 @@
 package com.example.myapplication.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.navigation3.runtime.NavKey
 import com.example.domain.assistant.AppDestination
 import com.example.feature.chat.api.ChatRoute
+import com.example.myapplication.usecase.CanOpenChatRoomUseCase
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** One change to the current tab's back stack, run by the app shell's navigator. */
@@ -25,7 +28,8 @@ sealed interface ShellNavigationStep {
  */
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
-    private val bus: AssistantCommandBus
+    private val bus: AssistantCommandBus,
+    private val canOpenChatRoom: CanOpenChatRoomUseCase,
 ) : ViewModel() {
     val navigationRequests: Flow<NavigationRequest> = bus.navigationRequests
 
@@ -39,6 +43,15 @@ class AppShellViewModel @Inject constructor(
     /** The screen on top of the current tab, as last reported by the shell; null before the UI starts. */
     private var currentRoute: NavKey? = null
 
+    /** Tapped notifications' room ids, handled one at a time, so their steps come out in the order they arrived. */
+    private val openedRooms = Channel<String?>(Channel.UNLIMITED)
+
+    init {
+        viewModelScope.launch {
+            for (roomId in openedRooms) openRoom(roomId)
+        }
+    }
+
     fun onTabChanged(destination: AppDestination?) = bus.setCurrentDestination(destination)
 
     fun onRouteChanged(route: NavKey?) {
@@ -46,7 +59,7 @@ class AppShellViewModel @Inject constructor(
     }
 
     /**
-     * A chat notification was tapped: open that room, with the room list beneath it so Back leads there.
+     * A chat notification was tapped: open that room, if it is one of the user's, with the room list beneath it so Back leads there.
      *
      * - Already showing that room: nothing to do.
      * - Showing another room: replace it, so rooms don't pile up.
@@ -54,7 +67,12 @@ class AppShellViewModel @Inject constructor(
      * - Anywhere else: open the room list, then the room.
      */
     fun onChatNotificationOpened(roomId: String?) {
-        if (roomId.isNullOrBlank()) return
+        openedRooms.trySend(roomId)
+    }
+
+    private suspend fun openRoom(roomId: String?) {
+        // Only the user's own rooms: the intent can come from any app (see CanOpenChatRoomUseCase).
+        if (roomId == null || !canOpenChatRoom(roomId)) return
         val target = ChatRoute.Room(roomId)
         val steps = when (currentRoute) {
             target -> return

@@ -19,6 +19,14 @@ data class RefreshRequestDto(@SerializedName("refreshToken") val refreshToken: S
 
 data class LogoutRequestDto(@SerializedName("deviceId") val deviceId: String)
 
+data class ChangePasswordRequestDto(
+    @SerializedName("currentPassword") val currentPassword: String,
+    @SerializedName("newPassword") val newPassword: String,
+    @SerializedName("deviceId") val deviceId: String,
+)
+
+data class DeleteAccountRequestDto(@SerializedName("password") val password: String)
+
 data class UpdateMeRequestDto(@SerializedName("displayName") val displayName: String)
 
 data class DeviceRequestDto(

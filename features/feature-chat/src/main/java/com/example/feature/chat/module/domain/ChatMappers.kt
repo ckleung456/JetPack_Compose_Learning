@@ -32,6 +32,7 @@ fun ChatMessageEntity.toDomain() = ChatMessage(
     sentAt = sentAt,
     isMine = isMine,
     status = status,
+    senderDeleted = senderDeleted,
 )
 
 fun RoomDto.toSummary() = RoomSummary(roomId = roomId, roomName = roomName)
@@ -50,4 +51,5 @@ fun ServerFrame.Msg.toEntity(myUserId: String) = ChatMessageEntity(
     isMine = senderId == myUserId,
     status = MessageStatus.SENT,
     seq = seq,
+    senderDeleted = senderDeleted,
 )

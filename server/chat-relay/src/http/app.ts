@@ -46,11 +46,34 @@ export function bearerToken(header: string | undefined): string | undefined {
 /** Applies a rate limit; over it, fails with 429 and a Retry-After header (seconds). */
 export async function enforceLimit(limiter: RateLimiter, key: string, limit: number, windowMs: number): Promise<void> {
   const decision = await limiter.hit(key, limit, windowMs);
-  if (!decision.allowed) {
-    throw new AppError(429, "rate_limited", "too many requests", {
-      "Retry-After": String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))),
-    });
-  }
+  if (!decision.allowed) throw tooManyRequests(decision.retryAfterMs);
+}
+
+function tooManyRequests(retryAfterMs: number): AppError {
+  return new AppError(429, "rate_limited", "too many requests", {
+    "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+  });
+}
+
+/**
+ * Checks [password] against [user] (or does the same work against a dummy hash when there is no such user), counting
+ * wrong passwords per account: after LIMITS_RATE.passwordFailuresPerAccount of them in the window, even the right
+ * password gets 429 until the oldest failure ages out. Keyed by the email, so guessing from many IPs doesn't help and
+ * an unknown email behaves exactly like a known one. Used by login, password change and account deletion.
+ */
+export async function checkPassword(
+  deps: Pick<AppDeps, "limiter" | "passwords">,
+  emailLower: string,
+  password: string,
+  user: { passwordHash: string } | undefined
+): Promise<boolean> {
+  const key = `pw-fail:${emailLower}`;
+  const { passwordFailuresPerAccount: limit, passwordFailureWindowMs: windowMs } = LIMITS_RATE;
+  const state = await deps.limiter.peek(key, limit, windowMs);
+  if (!state.allowed) throw tooManyRequests(state.retryAfterMs);
+  const ok = user ? await deps.passwords.verify(password, user.passwordHash) : await deps.passwords.verifyDummy(password);
+  if (!ok) await deps.limiter.hit(key, limit, windowMs);
+  return ok;
 }
 
 /**
@@ -111,21 +134,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return { ok: true, ...deps.modes };
   });
 
-  const authenticate =
-    (checkSession: boolean): RequireAuth =>
-    async (request) => {
-      const token = bearerToken(request.headers.authorization);
-      if (!token) throw unauthorized("missing_token");
-      request.auth = await deps.tokens.verifyAccess(token, { checkSession });
-    };
-  const requireAuth = authenticate(false);
-  // Also requires the session to still exist: a device that just signed out can't register for pushes again with its
-  // unexpired access token.
-  const requireSession = authenticate(true);
+  // Every authenticated route also requires the token's session to still exist, as the WebSocket upgrade does. So an
+  // access token stops working the moment its device signs out (or is signed out by a password change), instead of
+  // when it expires. One Redis call per request, or a map lookup without Redis.
+  const requireAuth: RequireAuth = async (request) => {
+    const token = bearerToken(request.headers.authorization);
+    if (!token) throw unauthorized("missing_token");
+    request.auth = await deps.tokens.verifyAccess(token, { checkSession: true });
+  };
 
   await app.register(authRoutes(deps, requireAuth), { prefix: "/v1/auth" });
   await app.register(meRoutes(deps, requireAuth), { prefix: "/v1/me" });
-  await app.register(deviceRoutes(deps, requireSession), { prefix: "/v1/devices" });
+  await app.register(deviceRoutes(deps, requireAuth), { prefix: "/v1/devices" });
   await app.register(roomRoutes(deps, requireAuth), { prefix: "/v1/rooms" });
   return app;
 }

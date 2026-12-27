@@ -62,6 +62,9 @@
     <string name="chat_error_invalid_room_name">Room names need 1 to 40 characters.</string>
     <string name="chat_error_invalid_name">Names need 1 to 24 characters.</string>
     <string name="chat_error_generic">Something went wrong. Try again.</string>
+    <string name="chat_deleted_user">Deleted user</string>
+    <string name="chat_error_too_many_new_rooms">You’ve made a lot of new rooms in the last hour. Try again later, or join a room that already exists.</string>
+    <string name="chat_error_too_many_rooms">You’re in as many rooms as you can be. Leave one to join another.</string>
     <string name="chat_error_rate_limited">Too many tries. Wait a moment and try again.</string>
     <string name="chat_message_rate_limited">You’re sending too fast. Tap the message to resend.</string>
     <string name="chat_account_menu">Account</string>

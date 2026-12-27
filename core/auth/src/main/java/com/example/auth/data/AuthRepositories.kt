@@ -34,6 +34,11 @@ interface AccountRemoteRepository {
     suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError>
 
     suspend fun registerDevice(deviceId: String, channel: PushChannel, token: String, appVersion: String): EmptyResult<AuthError>
+
+    /** New tokens for this device; the server signs every other device out. */
+    suspend fun changePassword(currentPassword: String, newPassword: String, deviceId: String): Result<AuthGrant, AuthError>
+
+    suspend fun deleteAccount(password: String): EmptyResult<AuthError>
 }
 
 interface SessionLocalRepository {

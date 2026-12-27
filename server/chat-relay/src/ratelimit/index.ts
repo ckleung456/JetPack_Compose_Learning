@@ -11,6 +11,11 @@ export interface RateDecision {
 export interface RateLimiter {
   readonly kind: "redis" | "memory";
   hit(key: string, limit: number, windowMs: number): Promise<RateDecision>;
+  /**
+   * Whether one more hit would be allowed, without recording one. For limits that count only some outcomes (failed
+   * logins): check first with peek, then hit only when the outcome counts.
+   */
+  peek(key: string, limit: number, windowMs: number): Promise<RateDecision>;
 }
 
 /**
@@ -25,6 +30,18 @@ redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, now - window)
 if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[3]) then
   redis.call('ZADD', KEYS[1], now, ARGV[4])
   redis.call('PEXPIRE', KEYS[1], window)
+  return {1, 0}
+end
+local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+return {0, tonumber(oldest[2]) + window - now}
+`;
+
+/** KEYS[1] = rl:{key}; ARGV = now, window, limit. The same window as above, without recording a hit. */
+const PEEK = `
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, now - window)
+if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[3]) then
   return {1, 0}
 end
 local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
@@ -46,6 +63,11 @@ export class RedisRateLimiter implements RateLimiter {
       limit,
       randomUUID()
     )) as [number, number];
+    return { allowed: allowed === 1, retryAfterMs: Math.max(0, Number(retry)) };
+  }
+
+  async peek(key: string, limit: number, windowMs: number): Promise<RateDecision> {
+    const [allowed, retry] = (await this.redis.eval(PEEK, 1, `rl:${key}`, this.now(), windowMs, limit)) as [number, number];
     return { allowed: allowed === 1, retryAfterMs: Math.max(0, Number(retry)) };
   }
 }
@@ -71,6 +93,14 @@ export class MemoryRateLimiter implements RateLimiter {
     return { allowed: false, retryAfterMs: recent[0] + windowMs - now };
   }
 
+  async peek(key: string, limit: number, windowMs: number): Promise<RateDecision> {
+    const now = this.now();
+    const recent = (this.hits.get(key) ?? []).filter((t) => t > now - windowMs);
+    return recent.length < limit
+      ? { allowed: true, retryAfterMs: 0 }
+      : { allowed: false, retryAfterMs: recent[0] + windowMs - now };
+  }
+
   /** Forgets idle keys now and then, so memory doesn't grow with every IP ever seen. */
   private sweep(now: number, windowMs: number) {
     for (const [key, times] of this.hits) if ((times.at(-1) ?? 0) <= now - windowMs) this.hits.delete(key);
@@ -84,6 +114,13 @@ export const LIMITS_RATE = {
   /** Login attempts per IP + email, and per IP overall. */
   loginPerMinute: 5,
   loginPerIpPerMinute: 20,
+  /**
+   * Wrong passwords per account, from any IP (login, password change, account deletion). Only failures count, so
+   * the owner signing in doesn't use it up. Someone can lock an account for the window by guessing on purpose:
+   * the usual price of stopping guessing spread over many addresses.
+   */
+  passwordFailuresPerAccount: 5,
+  passwordFailureWindowMs: 15 * 60_000,
   registerPerMinute: 3,
   refreshPerMinute: 10,
   /** New WebSocket connections per IP. */
@@ -94,4 +131,9 @@ export const LIMITS_RATE = {
   sendWindowMs: 10_000,
   /** Joins and leaves over REST (background retries), per user. */
   membershipPerMinute: 30,
+  /**
+   * New rooms per user per hour, whichever way they are made (create, join, send, hello, REST join). Joining a room
+   * that exists is free. Rooms are public and never deleted, so this is what keeps the directory from being flooded.
+   */
+  roomCreatesPerHour: 20,
 } as const;

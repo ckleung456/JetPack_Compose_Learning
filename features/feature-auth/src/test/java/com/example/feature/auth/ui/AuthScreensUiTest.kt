@@ -268,7 +268,10 @@ class AuthScreensUiTest {
         )
     }
 
-    private fun showServerSettings(state: ServerSettingsState, actions: MutableList<ServerSettingsAction>) =
+    private fun showServerSettings(
+        state: ServerSettingsState,
+        actions: MutableList<ServerSettingsAction> = mutableListOf(),
+    ) =
         compose.setContent {
             MaterialTheme { ServerSettingsContent(state, onAction = { actions += it }) }
         }
@@ -309,5 +312,70 @@ class AuthScreensUiTest {
         compose.onNodeWithText("Every device signed in to this account is signed out", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(listOf(ServerSettingsAction.OnDialogDismiss), actions)
+    }
+
+    // Change password and delete account
+
+    @Test
+    fun `signed in, the account section offers change password and delete account`() {
+        val actions = mutableListOf<ServerSettingsAction>()
+        showServerSettings(ServerSettingsState(settings = signedIn), actions)
+
+        compose.onNodeWithTag(ServerSettingsTestTags.CHANGE_PASSWORD).performClick()
+        compose.onNodeWithTag(ServerSettingsTestTags.DELETE_ACCOUNT).performClick()
+
+        assertEquals(listOf(ServerSettingsAction.OnChangePasswordClick, ServerSettingsAction.OnDeleteAccountClick), actions)
+    }
+
+    @Test
+    fun `the change password dialog sends what is typed, and can be sent once both are filled`() {
+        val actions = mutableListOf<ServerSettingsAction>()
+        var state by mutableStateOf(ServerSettingsState(settings = signedIn, dialog = ServerSettingsDialog.ChangePassword()))
+        compose.setContent { MaterialTheme { ServerSettingsContent(state, onAction = { actions += it }) } }
+
+        compose.onNodeWithTag(ServerSettingsTestTags.CONFIRM).assertIsNotEnabled()
+        compose.onNodeWithTag(ServerSettingsTestTags.CURRENT_PASSWORD).performTextInput("old")
+        compose.onNodeWithTag(ServerSettingsTestTags.NEW_PASSWORD).performTextInput("new password 1")
+        // The fields show the state, which this test doesn't feed back: moving focus can report the empty value too.
+        assertTrue(ServerSettingsAction.OnCurrentPasswordChange("old") in actions)
+        assertTrue(ServerSettingsAction.OnNewPasswordChange("new password 1") in actions)
+
+        state = state.copy(dialog = ServerSettingsDialog.ChangePassword(currentPassword = "old", newPassword = "new password 1"))
+        compose.onNodeWithTag(ServerSettingsTestTags.CONFIRM).assertIsEnabled().performClick()
+        assertEquals(ServerSettingsAction.OnDialogConfirm, actions.last())
+    }
+
+    @Test
+    fun `the change password dialog shows a wrong current password on its field`() {
+        showServerSettings(
+            ServerSettingsState(
+                settings = signedIn,
+                dialog = ServerSettingsDialog.ChangePassword(
+                    currentPassword = "x",
+                    newPassword = "new password 1",
+                    currentError = UiText.StringResource(R.string.auth_error_wrong_password),
+                ),
+            )
+        )
+        compose.onNodeWithText("That isn't your current password").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the delete dialog warns that it can't be undone and needs the password`() {
+        val actions = mutableListOf<ServerSettingsAction>()
+        showServerSettings(ServerSettingsState(settings = signedIn, dialog = ServerSettingsDialog.DeleteAccount()), actions)
+
+        compose.onNodeWithText("Delete your account?").assertIsDisplayed()
+        compose.onNodeWithTag(ServerSettingsTestTags.CONFIRM).assertIsNotEnabled()
+        compose.onNodeWithTag(ServerSettingsTestTags.DELETE_PASSWORD).performTextInput("secret")
+        assertEquals(ServerSettingsAction.OnDeletePasswordChange("secret"), actions.single())
+    }
+
+    @Test
+    fun `a password change notice is shown`() {
+        showServerSettings(
+            ServerSettingsState(settings = signedIn, notice = UiText.StringResource(R.string.settings_password_changed))
+        )
+        compose.onNodeWithTag(ServerSettingsTestTags.NOTICE).assertIsDisplayed()
     }
 }

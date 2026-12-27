@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -18,19 +21,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.auth.mode.AppMode
 import com.example.feature.auth.R
+import com.example.feature.auth.model.domain.BiometricPurpose
 import com.example.feature.auth.model.domain.BiometricSetting
 import com.example.feature.auth.model.domain.ServerSettings
 import com.example.feature.auth.model.domain.ServerSettingsAction
 import com.example.feature.auth.model.domain.ServerSettingsDialog
+import com.example.feature.auth.model.domain.ServerSettingsEvent
 import com.example.feature.auth.model.domain.ServerSettingsState
 import com.example.feature.auth.model.domain.tests.ServerSettingsTestTags
+import com.example.feature.auth.ui.components.FormError
+import com.example.feature.auth.ui.components.biometricPromptText
+import com.example.presentation.biometric.rememberBiometricPrompt
+import com.example.presentation.model.UiText
 import com.example.presentation.settings.SettingsSection
+import com.example.shared.lib.ObserveAsEvents
 import javax.inject.Inject
 
 class ServerSettingsSection @Inject constructor() : SettingsSection {
@@ -42,6 +54,14 @@ class ServerSettingsSection @Inject constructor() : SettingsSection {
     override fun Content(modifier: Modifier) {
         val viewModel: ServerSettingsViewModel = hiltViewModel()
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val promptText = biometricPromptText(BiometricPurpose.ENROLL)
+        val showPrompt =
+            rememberBiometricPrompt { viewModel.onAction(ServerSettingsAction.OnBiometricResult(it)) }
+        ObserveAsEvents(viewModel.events) { event ->
+            when (event) {
+                is ServerSettingsEvent.ShowBiometricPrompt -> showPrompt(event.cipher, promptText)
+            }
+        }
         ServerSettingsContent(state = state, onAction = viewModel::onAction, modifier = modifier)
     }
 }
@@ -105,6 +125,31 @@ fun ServerSettingsContent(
                     modifier = Modifier.testTag(ServerSettingsTestTags.SIGN_OUT_EVERYWHERE),
                 ) { Text(stringResource(R.string.settings_sign_out_everywhere)) }
             }
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TextButton(
+                    onClick = { onAction(ServerSettingsAction.OnChangePasswordClick) },
+                    enabled = !state.isBusy,
+                    modifier = Modifier.testTag(ServerSettingsTestTags.CHANGE_PASSWORD),
+                ) { Text(stringResource(R.string.settings_change_password)) }
+                TextButton(
+                    onClick = { onAction(ServerSettingsAction.OnDeleteAccountClick) },
+                    enabled = !state.isBusy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag(ServerSettingsTestTags.DELETE_ACCOUNT),
+                ) { Text(stringResource(R.string.settings_delete_account)) }
+            }
+        }
+        state.notice?.let {
+            Text(
+                text = it.asString(),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag(ServerSettingsTestTags.NOTICE),
+            )
         }
         state.message?.let {
             Text(
@@ -115,16 +160,26 @@ fun ServerSettingsContent(
             )
         }
     }
-    state.dialog?.let { dialog ->
+    when (val dialog = state.dialog) {
+        is ServerSettingsDialog.ChangePassword -> ChangePasswordDialog(dialog, onAction)
+        is ServerSettingsDialog.DeleteAccount -> DeleteAccountDialog(dialog, onAction)
+        is ServerSettingsDialog.ConfirmUseLocal, is ServerSettingsDialog.ConfirmSignOut -> ConfirmDialog(dialog, onAction)
+        null -> Unit
+    }
+}
+
+@Composable
+private fun ConfirmDialog(dialog: ServerSettingsDialog, onAction: (ServerSettingsAction) -> Unit) {
+    run {
         AlertDialog(
             onDismissRequest = { onAction(ServerSettingsAction.OnDialogDismiss) },
             title = {
                 Text(
                     stringResource(
                         when (dialog) {
-                            ServerSettingsDialog.ConfirmUseLocal -> R.string.settings_confirm_local_title
                             is ServerSettingsDialog.ConfirmSignOut ->
                                 if (dialog.everywhere) R.string.settings_sign_out_everywhere else R.string.settings_sign_out
+                            else -> R.string.settings_confirm_local_title
                         }
                     )
                 )
@@ -133,9 +188,9 @@ fun ServerSettingsContent(
                 Text(
                     stringResource(
                         when (dialog) {
-                            ServerSettingsDialog.ConfirmUseLocal -> R.string.settings_confirm_local_message
                             is ServerSettingsDialog.ConfirmSignOut ->
                                 if (dialog.everywhere) R.string.settings_confirm_sign_out_everywhere else R.string.settings_confirm_sign_out
+                            else -> R.string.settings_confirm_local_message
                         }
                     )
                 )
@@ -153,6 +208,118 @@ fun ServerSettingsContent(
             },
         )
     }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    dialog: ServerSettingsDialog.ChangePassword,
+    onAction: (ServerSettingsAction) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onAction(ServerSettingsAction.OnDialogDismiss) },
+        title = { Text(stringResource(R.string.settings_change_password)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.settings_change_password_message), style = MaterialTheme.typography.bodyMedium)
+                DialogPasswordField(
+                    label = stringResource(R.string.settings_current_password),
+                    value = dialog.currentPassword,
+                    onValueChange = { onAction(ServerSettingsAction.OnCurrentPasswordChange(it)) },
+                    error = dialog.currentError,
+                    enabled = !dialog.isSubmitting,
+                    testTag = ServerSettingsTestTags.CURRENT_PASSWORD,
+                )
+                DialogPasswordField(
+                    label = stringResource(R.string.settings_new_password),
+                    value = dialog.newPassword,
+                    onValueChange = { onAction(ServerSettingsAction.OnNewPasswordChange(it)) },
+                    error = dialog.newError,
+                    enabled = !dialog.isSubmitting,
+                    testTag = ServerSettingsTestTags.NEW_PASSWORD,
+                )
+                dialog.formError?.let { FormError(it) }
+                if (dialog.isSubmitting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onAction(ServerSettingsAction.OnDialogConfirm) },
+                enabled = dialog.canSubmit,
+                modifier = Modifier.testTag(ServerSettingsTestTags.CONFIRM),
+            ) { Text(stringResource(R.string.settings_change_password_confirm)) }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { onAction(ServerSettingsAction.OnDialogDismiss) },
+                enabled = !dialog.isSubmitting
+            ) { Text(stringResource(R.string.settings_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun DeleteAccountDialog(
+    dialog: ServerSettingsDialog.DeleteAccount,
+    onAction: (ServerSettingsAction) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onAction(ServerSettingsAction.OnDialogDismiss) },
+        title = { Text(stringResource(R.string.settings_delete_account_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.settings_delete_account_message), style = MaterialTheme.typography.bodyMedium)
+                DialogPasswordField(
+                    label = stringResource(R.string.settings_current_password),
+                    value = dialog.password,
+                    onValueChange = { onAction(ServerSettingsAction.OnDeletePasswordChange(it)) },
+                    error = dialog.passwordError,
+                    enabled = !dialog.isSubmitting,
+                    testTag = ServerSettingsTestTags.DELETE_PASSWORD,
+                )
+                dialog.formError?.let { FormError(it) }
+                if (dialog.isSubmitting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onAction(ServerSettingsAction.OnDialogConfirm) },
+                enabled = dialog.canSubmit,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag(ServerSettingsTestTags.CONFIRM),
+            ) { Text(stringResource(R.string.settings_delete_account_confirm)) }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { onAction(ServerSettingsAction.OnDialogDismiss) },
+                enabled = !dialog.isSubmitting
+            ) { Text(stringResource(R.string.settings_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun DialogPasswordField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    error: UiText?,
+    enabled: Boolean,
+    testTag: String,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        enabled = enabled,
+        isError = error != null,
+        supportingText = error?.let { { Text(it.asString()) } },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+    )
 }
 
 @Composable

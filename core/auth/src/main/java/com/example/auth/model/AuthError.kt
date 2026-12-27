@@ -12,6 +12,12 @@ sealed interface AuthError : DataError {
         override val message: String? = null
     }
 
+    /** The account's current password, asked again for a password change or account deletion, was wrong. */
+    data object WrongPassword : AuthError {
+        override val kind = Kind.HTTP
+        override val message: String? = null
+    }
+
     data object EmailTaken : AuthError {
         override val kind = Kind.HTTP
         override val message: String? = null

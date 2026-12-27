@@ -123,6 +123,17 @@ class PgChatStore implements ChatStore {
     return rows.length > 0;
   }
 
+  async membershipCount(userId: string): Promise<number> {
+    const { rows } = await this.pool.query("SELECT count(*) AS n FROM room_members WHERE user_id = $1", [userId]);
+    return Number(rows[0].n);
+  }
+
+  async existingRooms(roomIds: string[]): Promise<Set<string>> {
+    if (roomIds.length === 0) return new Set();
+    const { rows } = await this.pool.query("SELECT room_id FROM rooms WHERE room_id = ANY($1::text[])", [roomIds]);
+    return new Set(rows.map((r) => r.room_id as string));
+  }
+
   async members(roomId: string): Promise<string[]> {
     const { rows } = await this.pool.query("SELECT user_id FROM room_members WHERE room_id = $1", [roomId]);
     return rows.map((r) => r.user_id);
@@ -222,6 +233,23 @@ class PgChatStore implements ChatStore {
     );
     return rows.reverse().map(toFrame);
   }
+
+  async deletedAmong(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const { rows } = await this.pool.query("SELECT user_id FROM deleted_users WHERE user_id = ANY($1::uuid[])", [userIds]);
+    return new Set(rows.map((r) => r.user_id as string));
+  }
+
+  async deletedSendersIn(roomIds: string[]): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (roomIds.length === 0) return result;
+    const { rows } = await this.pool.query(
+      "SELECT room_id, user_id FROM room_deleted_senders WHERE room_id = ANY($1::text[])",
+      [roomIds]
+    );
+    for (const r of rows) result.set(r.room_id, [...(result.get(r.room_id) ?? []), r.user_id]);
+    return result;
+  }
 }
 
 class PgUserStore implements UserStore {
@@ -268,6 +296,32 @@ class PgUserStore implements UserStore {
       [id]
     );
     return Number(rows[0]?.token_version ?? 0);
+  }
+
+  async updatePassword(id: string, passwordHash: string): Promise<void> {
+    await this.pool.query("UPDATE users SET password_hash = $2 WHERE id = $1", [id, passwordHash]);
+  }
+
+  async deleteUser(id: string, now: number): Promise<string[]> {
+    return withTransaction(this.pool, async (tx) => {
+      // room_members_user index; devices is partitioned by user_id; user_emails by its key, read from the user row.
+      const { rows } = await tx.query("DELETE FROM room_members WHERE user_id = $1 RETURNING room_id", [id]);
+      const rooms = rows.map((r) => r.room_id as string);
+      await tx.query("INSERT INTO deleted_users (user_id, deleted_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, now]);
+      if (rooms.length > 0) {
+        await tx.query(
+          "INSERT INTO room_deleted_senders (room_id, user_id) SELECT unnest($1::text[]), $2::uuid ON CONFLICT DO NOTHING",
+          [rooms, id]
+        );
+      }
+      await tx.query("DELETE FROM devices WHERE user_id = $1", [id]);
+      await tx.query(
+        "DELETE FROM user_emails WHERE email_lower = (SELECT lower(email) FROM users WHERE id = $1) AND user_id = $1",
+        [id]
+      );
+      await tx.query("DELETE FROM users WHERE id = $1", [id]);
+      return rooms;
+    });
   }
 }
 

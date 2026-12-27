@@ -54,6 +54,10 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
         token_version INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS user_emails (email_lower TEXT PRIMARY KEY, user_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS deleted_users (user_id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS room_deleted_senders (
+        room_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (room_id, user_id)
+      );
     `);
     this.upgrade();
   }
@@ -194,6 +198,18 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     return !!this.db.prepare("SELECT 1 FROM members WHERE user_id = ? AND room_id = ?").get(userId, roomId);
   }
 
+  async membershipCount(userId: string): Promise<number> {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM members WHERE user_id = ?").get(userId) as { n: number };
+    return Number(row.n);
+  }
+
+  async existingRooms(roomIds: string[]): Promise<Set<string>> {
+    if (roomIds.length === 0) return new Set();
+    const marks = roomIds.map(() => "?").join(",");
+    const rows = this.db.prepare(`SELECT room_id FROM rooms WHERE room_id IN (${marks})`).all(...roomIds) as any[];
+    return new Set(rows.map((r) => r.room_id as string));
+  }
+
   async members(roomId: string): Promise<string[]> {
     return (this.db.prepare("SELECT user_id FROM members WHERE room_id = ?").all(roomId) as any[]).map((r) => r.user_id);
   }
@@ -274,6 +290,24 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     return rows.reverse().map(toFrame);
   }
 
+  async deletedAmong(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const marks = userIds.map(() => "?").join(",");
+    const rows = this.db.prepare(`SELECT user_id FROM deleted_users WHERE user_id IN (${marks})`).all(...userIds) as any[];
+    return new Set(rows.map((r) => r.user_id as string));
+  }
+
+  async deletedSendersIn(roomIds: string[]): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (roomIds.length === 0) return result;
+    const marks = roomIds.map(() => "?").join(",");
+    const rows = this.db
+      .prepare(`SELECT room_id, user_id FROM room_deleted_senders WHERE room_id IN (${marks})`)
+      .all(...roomIds) as any[];
+    for (const r of rows) result.set(r.room_id, [...(result.get(r.room_id) ?? []), r.user_id]);
+    return result;
+  }
+
   // --- UserStore ---
 
   async createUser(user: User): Promise<CreateUserResult> {
@@ -320,6 +354,31 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   async bumpTokenVersion(id: string): Promise<number> {
     this.db.prepare("UPDATE users SET token_version = token_version + 1 WHERE id = ?").run(id);
     return (await this.findById(id))?.tokenVersion ?? 0;
+  }
+
+  async updatePassword(id: string, passwordHash: string): Promise<void> {
+    this.db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, id);
+  }
+
+  async deleteUser(id: string, now: number): Promise<string[]> {
+    this.db.exec("BEGIN");
+    try {
+      const rooms = (this.db.prepare("SELECT room_id FROM members WHERE user_id = ?").all(id) as any[]).map(
+        (r) => r.room_id as string
+      );
+      this.db.prepare("INSERT OR IGNORE INTO deleted_users (user_id, deleted_at) VALUES (?, ?)").run(id, now);
+      const remember = this.db.prepare("INSERT OR IGNORE INTO room_deleted_senders (room_id, user_id) VALUES (?, ?)");
+      for (const room of rooms) remember.run(room, id);
+      this.db.prepare("DELETE FROM members WHERE user_id = ?").run(id);
+      this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(id);
+      this.db.prepare("DELETE FROM user_emails WHERE user_id = ?").run(id);
+      this.db.prepare("DELETE FROM users WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+      return rooms;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   // --- DeviceStore ---

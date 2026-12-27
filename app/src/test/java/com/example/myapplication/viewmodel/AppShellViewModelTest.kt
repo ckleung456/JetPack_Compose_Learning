@@ -8,14 +8,38 @@ import com.example.myapplication.viewmodel.ShellNavigationStep.Back
 import com.example.myapplication.viewmodel.ShellNavigationStep.Navigate
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
+import com.example.feature.chat.api.JoinedChatRooms
+import com.example.myapplication.usecase.CanOpenChatRoomUseCase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppShellViewModelTest {
 
+    /** The rooms on this device. */
+    private val joined = mutableSetOf("hiking club", "book club")
+    private val rooms = object : JoinedChatRooms {
+        override suspend fun isJoined(roomId: String) = roomId in joined
+    }
     private val bus = AssistantCommandBus()
-    private val viewModel = AppShellViewModel(bus)
+    private lateinit var viewModel: AppShellViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        viewModel = AppShellViewModel(bus, CanOpenChatRoomUseCase(rooms))
+    }
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
 
     // Chat notification deep links
 
@@ -70,6 +94,32 @@ class AppShellViewModelTest {
             viewModel.onChatNotificationOpened("")
             viewModel.onChatNotificationOpened("  ")
 
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `ignores rooms the user doesn't have, so another app can't open any room id`() = runTest {
+        viewModel.onRouteChanged(CountryRoute.Countries)
+
+        viewModel.deepLinkSteps.test {
+            viewModel.onChatNotificationOpened("someone else's room")
+            viewModel.onChatNotificationOpened("x".repeat(500))
+
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a room left since the notification was posted isn't opened`() = runTest {
+        joined -= "hiking club"
+
+        viewModel.deepLinkSteps.test {
+            viewModel.onChatNotificationOpened("hiking club")
+            viewModel.onChatNotificationOpened("book club")
+
+            // Only the second link: the room still on this device.
+            assertEquals(listOf(Navigate(ChatRoute.Rooms), Navigate(ChatRoute.Room("book club"))), awaitItem())
             expectNoEvents()
         }
     }

@@ -120,6 +120,8 @@ sealed interface ServerFrame {
         val sentAt: Long,
         /** Position in the room: strictly increasing (may skip). Null only from a protocol v1 server. */
         val seq: Long? = null,
+        /** The sender's account has been deleted since (in syncs and history): shown with "Deleted user". */
+        val senderDeleted: Boolean = false,
     ) : ServerFrame
 
     /** The server stored message [id] at [sentAt]. */
@@ -163,7 +165,11 @@ sealed interface ServerFrame {
         val retryAfterMs: Long? = null,
     ) : ServerFrame {
         companion object {
+            /** A send over the message limit; a join, create or send of a new room over the hourly room limit. */
             const val CODE_RATE_LIMITED = "rate_limited"
+
+            /** A join, create or send would put the account in more rooms than the server allows. */
+            const val CODE_TOO_MANY_ROOMS = "too_many_rooms"
         }
     }
 
@@ -178,6 +184,8 @@ sealed interface ServerFrame {
         val upToSeq: Long,
         val truncated: Boolean = false,
         val oldestSeq: Long? = null,
+        /** Accounts that were in the room and have been deleted: their stored messages get the "Deleted user" label. */
+        val deletedSenders: List<String> = emptyList(),
     ) : ServerFrame
 
     /** Messages before a seq, oldest first; [hasMore] when there are older ones still. */
@@ -189,6 +197,14 @@ sealed interface ServerFrame {
         val messages: List<Msg>,
         val hasMore: Boolean,
     ) : ServerFrame
+
+    /**
+     * Account [userId] was deleted. Its messages stay, under the name they were sent with, and are shown with
+     * "Deleted user". Sent to the connected members of its rooms; the others learn it from [SyncDone.deletedSenders].
+     */
+    @Serializable
+    @SerialName("user_deleted")
+    data class UserDeleted(val userId: String) : ServerFrame
 
     /** A large room the app isn't showing has messages up to [seq]; fetch them with a sync. */
     @Serializable

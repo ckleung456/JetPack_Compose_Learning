@@ -4,6 +4,7 @@ import com.example.auth.mode.AppMode
 import com.example.auth.mode.AppModeProvider
 import com.example.auth.session.AccountActions
 import com.example.domain.ErrorExcept
+import com.example.domain.Names
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.chat.model.domain.ChatError
 import com.example.feature.chat.module.local.ChatProfileRepository
@@ -24,7 +25,7 @@ class SetDisplayNameUseCase @Inject constructor(
 ) : FlowUseCase<String, String, String>() {
 
     override suspend fun flowWork(input: String): Flow<String> = flow {
-        val name = input.trim().replace(Regex("\\s+"), " ")
+        val name = Names.clean(input)
         if (name.isEmpty() || name.length > ChatProfileRepository.MAX_NAME_LENGTH) {
             throw ErrorExcept(ChatError.InvalidDisplayName)
         }

@@ -194,11 +194,21 @@ private fun MessageItem(message: ChatMessageUi, onResend: () -> Unit) {
             announce = !message.isMine,
             header = if (message.showSender) {
                 {
-                    Text(
-                        text = message.senderName.ifBlank { stringResource(R.string.chat_anonymous) },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Column {
+                        Text(
+                            text = message.senderName.ifBlank { stringResource(R.string.chat_anonymous) },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (message.senderDeleted) {
+                            Text(
+                                text = stringResource(R.string.chat_deleted_user),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag(ChatTestTags.deletedUser(message.id)),
+                            )
+                        }
+                    }
                 }
             } else {
                 null

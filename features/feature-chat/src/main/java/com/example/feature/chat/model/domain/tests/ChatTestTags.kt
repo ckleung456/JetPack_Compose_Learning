@@ -30,4 +30,5 @@ object ChatTestTags {
     fun roomBusy(roomId: String) = "chat_room_busy_$roomId"
     fun message(id: String) = "chat_message_$id"
     fun resend(id: String) = "chat_resend_$id"
+    fun deletedUser(id: String) = "chat_deleted_user_$id"
 }

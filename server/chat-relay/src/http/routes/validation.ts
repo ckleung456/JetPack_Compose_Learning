@@ -1,4 +1,4 @@
-import { LIMITS } from "../../protocol.js";
+import { LIMITS, cleanName } from "../../protocol.js";
 
 /** Shared JSON-schema fragments (Fastify validates request bodies against them before a handler runs). */
 export const emailSchema = { type: "string", minLength: 3, maxLength: 254 } as const;
@@ -12,8 +12,8 @@ export function normalizeEmail(raw: string): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
-/** Trimmed, inner whitespace collapsed; null if nothing is left. */
+/** Cleaned like room names (invisible characters out, whitespace collapsed, trimmed); null if nothing is left. */
 export function cleanDisplayName(raw: string): string | null {
-  const name = raw.trim().replace(/\s+/g, " ");
+  const name = cleanName(raw);
   return name.length > 0 && name.length <= LIMITS.senderNameLength ? name : null;
 }

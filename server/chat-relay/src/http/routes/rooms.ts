@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { LIMITS, toRoomId } from "../../protocol.js";
 import { LIMITS_RATE } from "../../ratelimit/index.js";
+import { RoomLimitError } from "../../hub.js";
 import { AppError } from "../../util/errors.js";
 import { enforceLimit, type AppDeps, type RequireAuth } from "../app.js";
 
@@ -34,8 +35,19 @@ export const roomRoutes =
         if (toRoomId(request.body.roomName) !== roomId) {
           throw new AppError(400, "invalid_room", "roomName doesn't match roomId");
         }
-        const room = await deps.hub.joinRoom(request.auth!.userId, { roomId, roomName: request.body.roomName });
-        return { room };
+        try {
+          const room = await deps.hub.joinRoom(request.auth!.userId, { roomId, roomName: request.body.roomName });
+          return { room };
+        } catch (e) {
+          if (!(e instanceof RoomLimitError)) throw e;
+          // Too many new rooms this hour: retry later. In too many rooms: retrying won't help until the user leaves one.
+          if (e.code === "rate_limited") {
+            throw new AppError(429, "rate_limited", "too many new rooms", {
+              "Retry-After": String(Math.max(1, Math.ceil(e.retryAfterMs / 1000))),
+            });
+          }
+          throw new AppError(409, "too_many_rooms", `already in ${LIMITS.membershipsPerUser} rooms`);
+        }
       }
     );
 

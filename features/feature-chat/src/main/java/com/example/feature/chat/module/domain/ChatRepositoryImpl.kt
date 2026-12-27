@@ -419,6 +419,7 @@ class ChatRepositoryImpl @Inject constructor(
                 is ServerFrame.Welcome -> serverVersion.value = frame.v
                 is ServerFrame.SyncDone -> onSyncDone(frame)
                 is ServerFrame.RoomHint -> onRoomHint(frame)
+                is ServerFrame.UserDeleted -> dao.markSendersDeleted(listOf(frame.userId))
                 // Over the send limit, or the server couldn't store it: offer a resend now, not after the ack timeout.
                 is ServerFrame.Error -> if (frame.id != null) markFailed(frame.id)
 
@@ -535,6 +536,8 @@ class ChatRepositoryImpl @Inject constructor(
             dao.openGap(done.roomId, afterSeq = room.syncedSeq ?: 0, beforeSeq = done.oldestSeq)
         }
         dao.advanceSyncedSeq(done.roomId, done.upToSeq)
+        // Labels the copies of their messages this device already had (it missed the user_deleted while offline).
+        if (done.deletedSenders.isNotEmpty()) dao.markSendersDeleted(done.deletedSenders)
         syncedOnConnection += done.roomId
     }
 
@@ -572,6 +575,8 @@ class ChatRepositoryImpl @Inject constructor(
         if (dao.getRoom(frame.roomId) == null) return null
         val entity = frame.toEntity(profiles.current().userId)
         if (dao.insertMessageAndTouchRoom(entity)) return entity
+        // Already stored, from before the sender's account was deleted.
+        if (entity.senderDeleted) dao.markSendersDeleted(listOf(entity.senderId))
         // Our own message coming back (e.g. in a sync) after its ack was lost: it did reach the server.
         if (entity.isMine) dao.updateStatusAndTime(
             entity.id,

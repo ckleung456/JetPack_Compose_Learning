@@ -69,6 +69,7 @@ internal fun Response<*>.toAuthError(): AuthError {
         )
 
         code == "invalid_credentials" -> AuthError.InvalidCredentials
+        code == "wrong_password" -> AuthError.WrongPassword
         code == "email_taken" -> AuthError.EmailTaken
         // A register replay (same Idempotency-Key) whose password doesn't match the account the first attempt made:
         // for the user, that email already has an account.
