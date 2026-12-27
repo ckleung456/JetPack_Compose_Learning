@@ -12,7 +12,11 @@ assistant opens it too ("open settings").
 
 | Without the server | Signed in | Turning the server off |
 | :---: | :---: | :---: |
-| <img src="../screenshots/settings-local.png" width="200" alt="Settings with Use the local server off and the video settings"> | <img src="../screenshots/settings-server.png" width="200" alt="Settings with the server on, fingerprint sign-in on, the signed-in email and sign-out buttons"> | <img src="../screenshots/settings-confirm-local.png" width="200" alt="Dialog: Stop using the server?"> |
+| <img src="../screenshots/settings-local.png" width="200" alt="Settings with Use the local server off and the video settings"> | <img src="../screenshots/settings-server.png" width="200" alt="Settings with the server on, fingerprint sign-in on, the signed-in email, the sign-out buttons, Change password and Delete account"> | <img src="../screenshots/settings-confirm-local.png" width="200" alt="Dialog: Stop using the server?"> |
+
+| Change password | Delete account |
+| :---: | :---: |
+| <img src="../screenshots/settings-change-password.png" width="200" alt="Dialog: Change password with the current and new password"> | <img src="../screenshots/settings-delete-account.png" width="200" alt="Dialog: Delete your account? with the current password"> |
 
 ## How it fits together
 

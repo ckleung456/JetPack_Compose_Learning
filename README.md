@@ -18,8 +18,8 @@ It's structured as a playground for modern Android patterns: Navigation 3, Hilt,
 
 | Without the server | With the server |
 | :---: | :---: |
-| <img src="docs/clips/no-server-mode.gif" width="280" alt="Clip: answer No to the server question, the Countries tab opens, the chat asks for a name and shows offline, and Settings shows the server switch off"> | <img src="docs/clips/server-mode.gif" width="280" alt="Clip: answer Yes, create an account, enable fingerprint sign-in, the tabs open, chat uses the account name, and Settings shows the signed-in account"> |
-| No sign in; chat stays on the device | Create an account, enable fingerprint sign-in, chat with others |
+| <img src="docs/clips/no-server-mode.gif" width="280" alt="Clip: answer No to the server question, the Countries tab opens, the chat asks for a name and shows offline, and Settings shows the server switch off"> | <img src="docs/clips/server-mode.gif" width="280" alt="Clip: answer Yes, create an account, enable fingerprint sign-in, the tabs open, the gear opens Settings with the signed-in account, and Change password opens"> |
+| No sign in; chat stays on the device | Create an account, enable fingerprint sign-in, manage the account in Settings |
 
 More screens are in the [screenshots gallery](docs/screenshots.md).
 

@@ -49,11 +49,14 @@ installed. The startup log says which mode each piece runs in, e.g. `Modes: db=s
 | Piece | Production (when set) | Fallback | What the fallback can't do |
 |---|---|---|---|
 | Database | Postgres (`DATABASE_URL`, `pg`): hash-partitioned tables | SQLite file (`DB_PATH`, built-in `node:sqlite`); keeps the last 500 messages per room | Run more than one server process; hold large history |
-| Sessions | Redis (`REDIS_URL`, `ioredis`): refresh tokens in hashes, a SET of sessions per user, rotation and "sign out everywhere" as atomic Lua scripts | In-memory maps | Survive a restart (everyone signs in again) |
-| Rate limits | Redis sliding window (Lua) | In-memory | Limits shared across processes |
+| Sessions | Redis (`REDIS_URL`, `ioredis`): refresh tokens in hashes, a SET of sessions per user, rotation and "sign out everywhere" as atomic Lua scripts | In-memory maps, swept every 1,000 writes for what Redis would have expired (tokens, sessions, token versions after a day) | Survive a restart (everyone signs in again) |
+| Rate limits | Redis sliding window (Lua) | In-memory; each key keeps its own window, so cleaning up idle keys never cuts a 15-minute or 1-hour count short | Limits shared across processes |
 | Message `seq` | Redis `INCR` per room, seeded from the database's `last_seq`; the database keeps the final value | In-memory counter seeded the same way | Several processes |
-| Room members (fan-out cache) | A Redis set per room, updated on join and leave, expiring after 5 minutes | In-memory cache | Several processes |
+| Room members (fan-out cache) | A Redis set per room, updated on join and leave, expiring after 5 minutes | In-memory cache; expired rooms are dropped every 1,000 reads | Several processes |
 | Access tokens | HS256 JWT (`JWT_SECRET` of at least 32 bytes, `jose`) | Unsigned mock tokens (`mock.<payload>.unsigned`): anyone can forge one | Anything real. **Refused when `NODE_ENV=production`** |
+
+Every process also caches token versions for 30 s in front of Redis or the memory store, holding at most 10,000 users
+and dropping expired entries as it goes.
 
 Passwords are always hashed for real (scrypt, from `node:crypto`). In production (`NODE_ENV=production`) the server
 refuses to start if Postgres or Redis is configured but unreachable, if the JWT secret is missing, or if the schema

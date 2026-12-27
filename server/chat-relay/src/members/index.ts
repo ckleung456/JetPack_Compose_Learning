@@ -73,11 +73,21 @@ export class RedisMembers implements MemberCache {
 export class MemoryMembers implements MemberCache {
   readonly kind = "memory" as const;
   private rooms = new Map<string, { members: Set<string>; expiresAt: number }>();
+  /**
+   * Bumped by every write to a room, so a load that raced a write isn't cached. Kept per room (one number each):
+   * dropping one safely would need tracking the loads in flight.
+   */
   private generations = new Map<string, number>();
+  private reads = 0;
 
-  constructor(private readonly load: MemberLoader, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly load: MemberLoader,
+    private readonly now: () => number = Date.now,
+    private readonly sweepEvery = 1_000,
+  ) {}
 
   async members(roomId: string): Promise<string[]> {
+    if (++this.reads % this.sweepEvery === 0) this.sweep();
     const cached = this.rooms.get(roomId);
     if (cached && cached.expiresAt > this.now()) return [...cached.members];
     const generation = this.generations.get(roomId) ?? 0;
@@ -100,6 +110,17 @@ export class MemoryMembers implements MemberCache {
       this.bump(r);
       this.rooms.get(r)?.members.delete(userId);
     }
+  }
+
+  /** Drops expired rooms, which would otherwise stay until they are read again. */
+  private sweep() {
+    const now = this.now();
+    for (const [roomId, { expiresAt }] of this.rooms) if (expiresAt <= now) this.rooms.delete(roomId);
+  }
+
+  /** How many rooms are cached, for tests. */
+  get cachedRooms() {
+    return this.rooms.size;
   }
 
   private bump(roomId: string) {

@@ -16,8 +16,8 @@ On first launch the app asks whether the local relay server (`server/chat-relay`
 
 | Without the server | With the server |
 | :---: | :---: |
-| <img src="clips/no-server-mode.gif" width="300" alt="Clip: answer No to the server question, the Countries tab opens, the chat asks for a name, the chats list shows offline, the person menu has only Edit your name, and Settings shows the server switch off"> | <img src="clips/server-mode.gif" width="300" alt="Clip: answer Yes, create an account, enable fingerprint sign-in and touch the sensor, the tabs open, chat needs no name prompt, and Settings shows the server on, fingerprint sign-in on and the signed-in email"> |
-| **No, continue without** → the tabs, with no sign in. Chat asks for a name once and stays on the device (offline here, since no server runs). Settings shows **Use the local server** off | **Yes, use the server** → **Create account** → **Enable fingerprint sign-in?** → the tabs. Chat uses the account's display name. Settings shows the account, fingerprint sign-in and sign out |
+| <img src="clips/no-server-mode.gif" width="300" alt="Clip: answer No to the server question, the Countries tab opens, the chat asks for a name, the chats list shows offline, the person menu has only Edit your name, and Settings shows the server switch off"> | <img src="clips/server-mode.gif" width="300" alt="Clip: answer Yes, create an account, enable fingerprint sign-in and touch the sensor, the tabs open, the gear opens Settings with the server on, fingerprint sign-in on, the signed-in email, Change password and Delete account, and Change password opens with both fields filled, then Cancel"> |
+| **No, continue without** → the tabs, with no sign in. Chat asks for a name once and stays on the device (offline here, since no server runs). Settings shows **Use the local server** off | **Yes, use the server** → **Create account** → **Enable fingerprint sign-in?** → the tabs. The gear opens Settings: the account, fingerprint sign-in, sign out, **Change password** and **Delete account** |
 
 The system fingerprint prompt is a secure window, so Android records it as black. That's the dark frame in the server clip.
 
@@ -41,8 +41,13 @@ Opened from the gear in every top bar. See [Settings](features/settings.md).
 
 | Without the server | Signed in | Turning the server off |
 | :---: | :---: | :---: |
-| <img src="screenshots/settings-local.png" width="200" alt="Settings: Server and account section with Use the local server off, then Video settings with autoplay and the playback engine"> | <img src="screenshots/settings-server.png" width="200" alt="Settings: Use the local server on, Fingerprint sign-in on, Signed in as sam@example.test with Sign out and Sign out of all devices, then Video settings"> | <img src="screenshots/settings-confirm-local.png" width="200" alt="Dialog over Settings: Stop using the server? This signs you out on this device and clears chat here, with Cancel and Continue"> |
-| **Server & account** has only the switch; **Video settings** follow | The account, fingerprint sign-in, and both sign-out options | Asks first, because it signs out on this device and clears chat |
+| <img src="screenshots/settings-local.png" width="200" alt="Settings: Server and account section with Use the local server off, then Video settings with autoplay and the playback engine"> | <img src="screenshots/settings-server.png" width="200" alt="Settings: Use the local server on, Fingerprint sign-in on, Signed in as alex@example.test with Sign out, Sign out of all devices, Change password and Delete account, then Video settings"> | <img src="screenshots/settings-confirm-local.png" width="200" alt="Dialog over Settings: Stop using the server? This signs you out on this device and clears chat here, with Cancel and Continue"> |
+| **Server & account** has only the switch; **Video settings** follow | The account, fingerprint sign-in, both sign-out options, **Change password** and **Delete account** | Asks first, because it signs out on this device and clears chat |
+
+| Change password | Delete account |
+| :---: | :---: |
+| <img src="screenshots/settings-change-password.png" width="200" alt="Dialog over Settings: Change password, saying every other device signed in to this account is signed out, with Current password and New password (at least 8 characters) filled, Cancel and Change"> | <img src="screenshots/settings-delete-account.png" width="200" alt="Dialog over Settings: Delete your account? This can't be undone, every device is signed out, the email can be used again, and sent messages stay marked Deleted user; Current password filled, Cancel and Delete"> |
+| Needs the current password. Every other device is signed out; this one stays signed in | Needs the current password. Signs out everywhere and goes back to Sign in |
 
 ## Countries
 
@@ -90,6 +95,11 @@ Captured against the local relay server (`server/chat-relay`), with the other pe
 | :---: | :---: | :---: |
 | <img src="screenshots/chat-room-exists.png" width="200" alt="Dialog: A room named Photo Walks already exists. Do you want to join it?"> | <img src="screenshots/chat-resend.png" width="200" alt="Offline banner and a message marked Not sent with a resend button beside the bubble"> | <img src="screenshots/chat-delete.png" width="200" alt="Confirmation dialog: Delete Android Devs? The room and its messages are removed from this device and you leave the room"> |
 | Creating a room whose name is used offers to join it instead | A message that can't be sent stays marked with a resend button | Long-press a room → **Delete**, then confirm |
+
+| Deleted account |
+| :---: |
+| <img src="screenshots/chat-deleted-user.png" width="200" alt="Hiking Club room: Jordan Lee's messages with Deleted user under the name, then a reply from you"> |
+| Messages from a deleted account keep the name, with **Deleted user** under it |
 
 ### Without the server
 

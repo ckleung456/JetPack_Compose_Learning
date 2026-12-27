@@ -141,6 +141,10 @@ Server details are in the [server README](../../server/chat-relay/README.md#retr
 
 ## Change password and delete account
 
+| Change password | Delete account |
+| :---: | :---: |
+| <img src="../screenshots/settings-change-password.png" width="200" alt="Dialog: Change password with the current and new password"> | <img src="../screenshots/settings-delete-account.png" width="200" alt="Dialog: Delete your account? with the current password"> |
+
 - **Server**: `POST /v1/auth/password` and `DELETE /v1/me`, both asking for the password again. A wrong one is
   403 `wrong_password` (`AuthError.WrongPassword`), not 401, so the token authenticator doesn't take it for an
   expired session. See the [server README](../../server/chat-relay/README.md#api).
