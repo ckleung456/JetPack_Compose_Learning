@@ -49,8 +49,6 @@ abstract class BusinessModule {
                 .addInterceptor(authInterceptor)
                 .apply {
                     if (BuildConfig.DEBUG) {
-                        // BASIC: method, URL and status only. Yelp copies a rejected key into its error body, so bodies
-                        // aren't logged here; HttpLogging also redacts the Authorization header that carries it.
                         addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BASIC))
                     }
                 }

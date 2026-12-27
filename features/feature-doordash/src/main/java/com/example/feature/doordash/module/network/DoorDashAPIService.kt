@@ -19,8 +19,9 @@ class DoorDashAPIService @Inject constructor(
     fun provideService(): DoorDashAPIs = Retrofit.Builder()
         .client(
             OkHttpClient.Builder().apply {
-                // Debug builds only: release builds don't write traffic to logcat.
-                if (BuildConfig.DEBUG) addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
+                if (BuildConfig.DEBUG) {
+                    addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
+                }
             }
                 .build()
         )

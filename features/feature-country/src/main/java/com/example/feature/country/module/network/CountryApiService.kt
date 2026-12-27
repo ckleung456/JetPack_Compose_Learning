@@ -19,8 +19,9 @@ class CountryApiService @Inject constructor(
     fun provideService(): CountryApis = Retrofit.Builder()
         .client(
             OkHttpClient.Builder().apply {
-                // Debug builds only: release builds don't write traffic to logcat.
-                if (BuildConfig.DEBUG) addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
+                if (BuildConfig.DEBUG) {
+                    addInterceptor(HttpLogging.interceptor(HttpLoggingInterceptor.Level.BODY))
+                }
             }
                 .build()
         )
