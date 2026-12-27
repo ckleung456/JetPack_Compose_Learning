@@ -174,10 +174,52 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 | `REFRESH_REUSE_GRACE_S` | `60` | How long a just-rotated refresh token may be sent again (a retry after a lost response). `0` turns it off |
 | `YELP_API_KEY` | blank | Sent to signed-in apps for the Business tab |
 | `AUTH_REQUIRED` | `true` | `false` restores the old anonymous mode (the user id comes from `hello`). SQLite only, never in production |
-| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for the client IP behind a reverse proxy |
+| `TRUST_PROXY` | `false` | Behind a reverse proxy: trust `X-Forwarded-For` for the client IP, and `X-Forwarded-Proto` for whether the client used TLS |
+| `TLS_CERT_PATH`, `TLS_KEY_PATH` | blank | PEM certificate chain and key: serve `https://` and `wss://` from this process. Set both or neither |
+| `HSTS_MAX_AGE_S` | `15552000` (180 days) | `Strict-Transport-Security` max-age on every response over TLS. `0` sends none |
 | `SCRYPT_COST` | `32768` | scrypt N |
 | `LARGE_ROOM_MEMBERS` | `200` | Rooms with more members get `room_hint` frames instead of messages, and coalesced notifications. See [Fan-out](#fan-out) |
 | `PUSH_COALESCE_MS` | `60000` | In a large room, offline members get at most one notification per this many ms |
+
+## TLS
+
+In production (`NODE_ENV=production`) the server **refuses to start on plain HTTP**: it needs either its own
+certificate (`TLS_CERT_PATH` + `TLS_KEY_PATH`) or `TRUST_PROXY=true` behind a reverse proxy that terminates TLS (the
+recommended setup: the proxy renews certificates). It then also **refuses any request or WebSocket upgrade that didn't
+come over TLS** (`403 https_required`), judged by its own socket or, behind the proxy, by the first
+`X-Forwarded-Proto` value, so a proxy that forwards plain traffic by mistake fails loudly. `/healthz` and `/readyz`
+are exempt, for load balancers that probe over plain HTTP. Every response over TLS carries
+`Strict-Transport-Security`. Development keeps plain HTTP.
+
+The app pins the server's **public key**, so renew certificates with the same key (`certbot --reuse-key`; Caddy keeps
+its key), and see the app's [TLS and certificate pinning](../../docs/features/auth.md#tls-and-certificate-pinning) for
+the pins, the spare key and rotation. `npm run tls:pin -- <cert or key>` prints a pin; `npm run tls:dev` makes a local
+test CA and certificate for the app's staging build.
+
+A Caddy front (certificates from Let's Encrypt, WebSocket upgrades and `X-Forwarded-*` handled for you):
+
+```
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+With nginx, pass the upgrade and the scheme, and keep idle connections past the app's 20 s ping:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 75s;
+}
+```
+
+Keep the Node port reachable only from the proxy, since it trusts the proxy's headers.
 
 ## Deploy
 
@@ -189,9 +231,10 @@ docker run -p 8080:8080 -v chat-data:/data --env-file .env -e NODE_ENV=productio
 
 `docker compose --profile relay up` does the same against the compose Postgres and Redis.
 
-Put it behind TLS (any reverse proxy or a platform that terminates HTTPS) and set the app's
-`AUTH_API_BASE_URL=https://your-host/` and `CHAT_RELAY_WS_URL=wss://your-host/ws` in `local.properties`, and `TRUST_PROXY=true` on the server so rate limits see client IPs. The proxy must allow WebSocket upgrades and an idle
-timeout above the app's 20 s ping interval.
+Put it behind TLS (see [TLS](#tls); with `NODE_ENV=production` it won't start otherwise) and build the app's release
+with `RELEASE_API_BASE_URL=https://your-host/`, `RELEASE_CHAT_RELAY_WS_URL=wss://your-host/ws` and
+`RELEASE_SERVER_PINS=<live key>,<spare key>`. Set `TRUST_PROXY=true` on the server behind a proxy, so it sees client
+IPs and schemes. The proxy must allow WebSocket upgrades and an idle timeout above the app's 20 s ping interval.
 
 **Mainland China:** FCM is not reachable from devices in mainland China; those Huawei phones use HMS Push Kit, which
 this server calls. The app's WebSocket must also be reachable from China, so host the server where it is (for example

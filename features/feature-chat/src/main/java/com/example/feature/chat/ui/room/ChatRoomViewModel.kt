@@ -192,7 +192,13 @@ class ChatRoomViewModel @AssistedInject constructor(
             connectionUseCase(Unit).collect { output ->
                 when (output) {
                     is UseCaseOutputWithStatus.Progress -> Unit
-                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(isOnline = output.result) }
+                    is UseCaseOutputWithStatus.Success -> _state.update {
+                        it.copy(
+                            isOnline = output.result.isOnline,
+                            isInsecure = output.result.isInsecure
+                        )
+                    }
+
                     is UseCaseOutputWithStatus.Failed -> send(ChatRoomEvent.ShowMessage(output.error.toChatUiText()))
                 }
             }

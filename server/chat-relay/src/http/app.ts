@@ -6,6 +6,7 @@ import type { Hub } from "../hub.js";
 import { LIMITS_RATE, type RateLimiter } from "../ratelimit/index.js";
 import type { Stores } from "../store/types.js";
 import { AppError, unauthorized } from "../util/errors.js";
+import { hstsHeader, isSecureRequest, type Transport } from "./tls.js";
 import { authRoutes } from "./routes/auth.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { meRoutes } from "./routes/me.js";
@@ -31,6 +32,8 @@ export interface AppDeps {
   /** Startup summary shown by /healthz, e.g. { db: "sqlite", redis: "memory", jwt: "mock" }. */
   modes?: Record<string, string>;
   trustProxy?: boolean;
+  /** TLS served by this process, and whether plain requests are refused (production). Plain HTTP when left out. */
+  transport?: Transport;
   now?: () => number;
   logger?: boolean;
 }
@@ -56,11 +59,14 @@ export async function enforceLimit(limiter: RateLimiter, key: string, limit: num
  * Fastify route, so that the upgrade can be authenticated before the socket is accepted.
  */
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const transport = deps.transport;
+  // With TLS files, Fastify serves HTTPS (and so the WebSocket, which shares its server, is wss://).
   const app = Fastify({
     logger: deps.logger ?? false,
     trustProxy: deps.trustProxy ?? false,
     bodyLimit: 16 * 1024,
-  });
+    ...(transport?.tls ? { https: transport.tls } : {}),
+  }) as unknown as FastifyInstance;
 
   app.decorateRequest("auth", null);
 
@@ -79,6 +85,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(500).send({ error: { code: "internal", message: "internal error" } });
   });
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: { code: "not_found", message: "not found" } }));
+
+  const isHealthCheck = (url: string) => url === "/healthz" || url === "/readyz";
+  const hsts = hstsHeader(transport?.hstsMaxAgeS ?? 0);
+  // In production, only requests that came over TLS (directly, or through the trusted proxy). Health checks are
+  // exempt: load balancers often probe over plain HTTP inside the network.
+  app.addHook("onRequest", async (request, reply) => {
+    const secure = isSecureRequest(request.raw, transport?.trustProxy ?? false);
+    if (secure && hsts) reply.header("strict-transport-security", hsts);
+    if (transport?.requireTls && !secure && !isHealthCheck(request.url)) {
+      throw new AppError(403, "https_required", "use https");
+    }
+  });
 
   // Every request counts against its IP, except the health checks a load balancer polls.
   app.addHook("onRequest", async (request) => {

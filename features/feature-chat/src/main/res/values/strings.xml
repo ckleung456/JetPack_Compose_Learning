@@ -19,6 +19,7 @@
     <string name="chat_room_options">Room options</string>
     <string name="chat_join">Join</string>
     <string name="chat_open_room">Open</string>
+    <string name="chat_insecure_banner">Can\'t verify the chat server\'s certificate, so chat stays offline.</string>
     <string name="chat_offline_banner">Offline. Messages will be marked so you can resend them.</string>
 
     <!-- Dialogs -->
@@ -55,6 +56,7 @@
     <string name="chat_you">You</string>
 
     <!-- Errors -->
+    <string name="chat_error_insecure">Can\'t verify a secure connection to the server. Nothing was sent.</string>
     <string name="chat_error_offline">You’re offline. Try again when you’re connected.</string>
     <string name="chat_error_timeout">The chat server didn’t respond. Try again.</string>
     <string name="chat_error_invalid_room_name">Room names need 1 to 40 characters.</string>

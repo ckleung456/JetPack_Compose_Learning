@@ -59,6 +59,8 @@ class PendingRoomsWorker @AssistedInject constructor(
                         true else return Result.success()
                     // Only the socket can finish these; the rooms stay as they are.
                     BackgroundRoomOutcome.UNSUPPORTED -> return Result.success()
+                    // The server couldn't be verified: no more calls to it, and no retries (they'd fail the same).
+                    BackgroundRoomOutcome.INSECURE -> return Result.failure()
                 }
             }
         }

@@ -119,7 +119,11 @@ class ServerSettingsViewModel @Inject constructor(
 
     private fun Error.toMessage(): UiText? = when (this) {
         is ServerModeError.Unreachable -> UiText.StringResource(
-            R.string.settings_server_unreachable,
+            if (insecure) {
+                R.string.settings_server_insecure
+            } else {
+                R.string.settings_server_unreachable
+            },
             serverUrl
         )
 

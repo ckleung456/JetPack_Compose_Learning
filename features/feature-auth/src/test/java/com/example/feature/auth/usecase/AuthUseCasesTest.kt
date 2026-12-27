@@ -26,7 +26,8 @@ class AuthUseCasesTest {
         graph.biometrics.capable = false
         val login = graph.login()
 
-        val staged = (login(LoginInput("  Sam@Example.TEST ", "secret")).toList().last() as Success).result
+        val staged =
+            (login(LoginInput("  Sam@Example.TEST ", "secret")).toList().last() as Success).result
 
         assertEquals("sam@example.test", staged.email)
         assertFalse(staged.offerBiometric)
@@ -73,7 +74,9 @@ class AuthUseCasesTest {
         val graph = AuthTestGraph(backgroundScope)
         val register = graph.register()
 
-        val output = register(RegisterInput("  Sam   Lee ", "sam@example.test", "long-enough")).toList().last()
+        val output =
+            register(RegisterInput("  Sam   Lee ", "sam@example.test", "long-enough")).toList()
+                .last()
 
         assertEquals("Sam Lee", (output as Success).result.grant.user.displayName)
         val deviceId = graph.deviceIds.deviceId()
@@ -96,42 +99,47 @@ class AuthUseCasesTest {
         )
         assertEquals(
             AuthError.Validation(AuthField.PASSWORD),
-            (register(RegisterInput("Sam", "sam@example.test", short)).toList().last() as Failed).error,
+            (register(RegisterInput("Sam", "sam@example.test", short)).toList()
+                .last() as Failed).error,
         )
         assertTrue(graph.remote.calls.isEmpty())
     }
 
     @Test
-    fun `fingerprint sign-in is offered only when the device can, it is not set up for this email, and not declined`() = runTest {
-        val graph = AuthTestGraph(backgroundScope)
-        val rule = graph.offerRule
-        assertTrue(rule.shouldOffer("sam@example.test"))
+    fun `fingerprint sign-in is offered only when the device can, it is not set up for this email, and not declined`() =
+        runTest {
+            val graph = AuthTestGraph(backgroundScope)
+            val rule = graph.offerRule
+            assertTrue(rule.shouldOffer("sam@example.test"))
 
-        graph.biometrics.capable = false
-        assertFalse(rule.shouldOffer("sam@example.test"))
-        graph.biometrics.capable = true
+            graph.biometrics.capable = false
+            assertFalse(rule.shouldOffer("sam@example.test"))
+            graph.biometrics.capable = true
 
-        graph.biometrics.setDeclined(true)
-        assertFalse(rule.shouldOffer("sam@example.test"))
-        graph.biometrics.setDeclined(false)
+            graph.biometrics.setDeclined(true)
+            assertFalse(rule.shouldOffer("sam@example.test"))
+            graph.biometrics.setDeclined(false)
 
-        val challenge = (graph.biometrics.prepareEncrypt() as com.example.domain.Result.Success).data
-        graph.biometrics.save(challenge, "sam@example.test", "pw")
-        assertFalse(rule.shouldOffer("sam@example.test"))
-        assertTrue(rule.shouldOffer("other@example.test"))
-    }
+            val challenge =
+                (graph.biometrics.prepareEncrypt() as com.example.domain.Result.Success).data
+            graph.biometrics.save(challenge, "sam@example.test", "pw")
+            assertFalse(rule.shouldOffer("sam@example.test"))
+            assertTrue(rule.shouldOffer("other@example.test"))
+        }
 
     @Test
-    fun `turning fingerprint sign-in off deletes the saved password and stops the offer`() = runTest {
-        val graph = AuthTestGraph(backgroundScope)
-        val challenge = (graph.biometrics.prepareEncrypt() as com.example.domain.Result.Success).data
-        graph.biometrics.save(challenge, "sam@example.test", "pw")
+    fun `turning fingerprint sign-in off deletes the saved password and stops the offer`() =
+        runTest {
+            val graph = AuthTestGraph(backgroundScope)
+            val challenge =
+                (graph.biometrics.prepareEncrypt() as com.example.domain.Result.Success).data
+            graph.biometrics.save(challenge, "sam@example.test", "pw")
 
-        SetBiometricSignInUseCase(graph.biometrics)(false).toList()
-        assertNull(graph.biometrics.savedCredentials)
-        assertFalse(graph.offerRule.shouldOffer("sam@example.test"))
+            SetBiometricSignInUseCase(graph.biometrics)(false).toList()
+            assertNull(graph.biometrics.savedCredentials)
+            assertFalse(graph.offerRule.shouldOffer("sam@example.test"))
 
-        SetBiometricSignInUseCase(graph.biometrics)(true).toList()
-        assertTrue(graph.offerRule.shouldOffer("sam@example.test"))
-    }
+            SetBiometricSignInUseCase(graph.biometrics)(true).toList()
+            assertTrue(graph.offerRule.shouldOffer("sam@example.test"))
+        }
 }

@@ -107,7 +107,7 @@ class ChatConnectionManager @Inject constructor(
         }
     }
 
-    /** Connects and reconnects with exponential backoff until cancelled, then disconnects. */
+    /** Connects and reconnects with exponential backoff until canceled, then disconnects. */
     private suspend fun stayConnected() {
         var attempt = 0
         try {
@@ -116,7 +116,7 @@ class ChatConnectionManager @Inject constructor(
                 val reached = socket.state.first { it != ConnectionState.CONNECTING }
                 if (reached == ConnectionState.CONNECTED) {
                     attempt = 0
-                    socket.state.first { it == ConnectionState.DISCONNECTED }
+                    socket.state.first { it != ConnectionState.CONNECTED }
                 }
                 delay(backoffMs(attempt++).milliseconds)
             }

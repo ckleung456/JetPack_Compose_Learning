@@ -14,6 +14,8 @@
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
     "db:migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js",
     "peer": "tsx --env-file-if-exists=.env scripts/peer.ts",
+    "tls:dev": "node scripts/tls.mjs dev",
+    "tls:pin": "node scripts/tls.mjs pin",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

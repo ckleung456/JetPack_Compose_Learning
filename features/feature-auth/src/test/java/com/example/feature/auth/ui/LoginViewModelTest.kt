@@ -16,6 +16,7 @@ import com.example.feature.auth.usecase.CheckLoginFormUseCase
 import com.example.presentation.biometric.BiometricPromptResult
 import com.example.presentation.model.UiText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -32,13 +33,18 @@ class LoginViewModelTest {
 
     private lateinit var graph: AuthTestGraph
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.viewModel(
         handle: SavedStateHandle = SavedStateHandle(),
         biometricCapable: Boolean = false,
         setUp: AuthTestGraph.() -> Unit = {},
     ): LoginViewModel {
         // Unconfined on the test scheduler, so the session restore (started at construction) is done at once.
-        graph = AuthTestGraph(CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)))
+        graph = AuthTestGraph(
+            CoroutineScope(
+                backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)
+            )
+        )
         graph.biometrics.capable = biometricCapable
         graph.setUp()
         return LoginViewModel(
@@ -52,7 +58,10 @@ class LoginViewModelTest {
         )
     }
 
-    private fun LoginViewModel.fill(email: String = "sam@example.test", password: String = "secret-123") {
+    private fun LoginViewModel.fill(
+        email: String = "sam@example.test",
+        password: String = "secret-123"
+    ) {
         onAction(LoginAction.OnEmailChange(email))
         onAction(LoginAction.OnPasswordChange(password))
     }
@@ -68,14 +77,15 @@ class LoginViewModelTest {
     }
 
     @Test
-    fun `a successful sign in signs the session in and stays busy until the app takes over`() = runTest {
-        val vm = viewModel()
-        vm.fill()
-        vm.onAction(LoginAction.OnSubmit)
+    fun `a successful sign in signs the session in and stays busy until the app takes over`() =
+        runTest {
+            val vm = viewModel()
+            vm.fill()
+            vm.onAction(LoginAction.OnSubmit)
 
-        assertTrue(graph.sessions.state.value is SessionState.SignedIn)
-        assertTrue(vm.state.value.isSubmitting)
-    }
+            assertTrue(graph.sessions.state.value is SessionState.SignedIn)
+            assertTrue(vm.state.value.isSubmitting)
+        }
 
     @Test
     fun `wrong credentials show a form error, and typing clears it`() = runTest {
@@ -85,7 +95,10 @@ class LoginViewModelTest {
         vm.onAction(LoginAction.OnSubmit)
 
         assertFalse(vm.state.value.isSubmitting)
-        assertEquals(UiText.StringResource(R.string.auth_error_invalid_credentials), vm.state.value.errors.form)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_invalid_credentials),
+            vm.state.value.errors.form
+        )
 
         vm.onAction(LoginAction.OnPasswordChange("other"))
         assertNull(vm.state.value.errors.form)
@@ -108,7 +121,10 @@ class LoginViewModelTest {
         vm.fill()
         vm.onAction(LoginAction.OnSubmit)
 
-        assertEquals(UiText.StringResource(R.string.auth_error_rate_limited, 30), vm.state.value.errors.form)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_rate_limited, 30),
+            vm.state.value.errors.form
+        )
     }
 
     @Test
@@ -133,14 +149,15 @@ class LoginViewModelTest {
     }
 
     @Test
-    fun `after a password sign in, fingerprint sign-in is offered before the session starts`() = runTest {
-        val vm = viewModel(biometricCapable = true)
-        vm.fill()
-        vm.onAction(LoginAction.OnSubmit)
+    fun `after a password sign in, fingerprint sign-in is offered before the session starts`() =
+        runTest {
+            val vm = viewModel(biometricCapable = true)
+            vm.fill()
+            vm.onAction(LoginAction.OnSubmit)
 
-        assertTrue(vm.state.value.isBiometricOfferShown)
-        assertFalse(graph.sessions.state.value is SessionState.SignedIn)
-    }
+            assertTrue(vm.state.value.isBiometricOfferShown)
+            assertFalse(graph.sessions.state.value is SessionState.SignedIn)
+        }
 
     @Test
     fun `accepting the offer prompts, then saves the password and signs in`() = runTest {
@@ -185,22 +202,39 @@ class LoginViewModelTest {
     }
 
     @Test
-    fun `with fingerprint sign-in set up, the screen offers it and prompts once by itself`() = runTest {
-        val handle = SavedStateHandle()
-        val vm = viewModel(handle, biometricCapable = true) { enroll("sam@example.test", "secret-123") }
+    fun `with fingerprint sign-in set up, the screen offers it and prompts once by itself`() =
+        runTest {
+            val handle = SavedStateHandle()
+            val vm = viewModel(handle, biometricCapable = true) {
+                enroll(
+                    "sam@example.test",
+                    "secret-123"
+                )
+            }
 
-        assertEquals("sam@example.test", vm.state.value.biometricEmail)
-        vm.events.test {
-            assertEquals(BiometricPurpose.SIGN_IN, (awaitItem() as LoginEvent.ShowBiometricPrompt).purpose)
-            vm.onAction(LoginAction.OnBiometricResult(BiometricPromptResult.SUCCEEDED))
+            assertEquals("sam@example.test", vm.state.value.biometricEmail)
+            vm.events.test {
+                assertEquals(
+                    BiometricPurpose.SIGN_IN,
+                    (awaitItem() as LoginEvent.ShowBiometricPrompt).purpose
+                )
+                vm.onAction(LoginAction.OnBiometricResult(BiometricPromptResult.SUCCEEDED))
+            }
+            assertTrue(graph.sessions.state.value is SessionState.SignedIn)
+            assertEquals(
+                "login:sam@example.test:${graph.deviceIds.deviceId()}",
+                graph.remote.calls.single()
+            )
+
+            // Recreated (e.g. after process death): no second automatic prompt.
+            val again = viewModel(handle, biometricCapable = true) {
+                enroll(
+                    "sam@example.test",
+                    "secret-123"
+                )
+            }
+            again.events.test { expectNoEvents() }
         }
-        assertTrue(graph.sessions.state.value is SessionState.SignedIn)
-        assertEquals("login:sam@example.test:${graph.deviceIds.deviceId()}", graph.remote.calls.single())
-
-        // Recreated (e.g. after process death): no second automatic prompt.
-        val again = viewModel(handle, biometricCapable = true) { enroll("sam@example.test", "secret-123") }
-        again.events.test { expectNoEvents() }
-    }
 
     @Test
     fun `cancelling the fingerprint prompt goes back to the password form`() = runTest {
@@ -221,7 +255,10 @@ class LoginViewModelTest {
             biometrics.invalidated = true
         }
 
-        assertEquals(UiText.StringResource(R.string.auth_error_biometric_invalidated), vm.state.value.errors.form)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_biometric_invalidated),
+            vm.state.value.errors.form
+        )
         assertNull(vm.state.value.biometricEmail)
     }
 
@@ -233,11 +270,19 @@ class LoginViewModelTest {
             awaitItem()
             vm.onAction(LoginAction.OnBiometricResult(BiometricPromptResult.SUCCEEDED))
         }
-        assertEquals(UiText.StringResource(R.string.auth_error_invalid_credentials), vm.state.value.errors.form)
+        assertEquals(
+            UiText.StringResource(R.string.auth_error_invalid_credentials),
+            vm.state.value.errors.form
+        )
         assertNull(graph.biometrics.savedCredentials)
     }
 
-    private fun AuthTestGraph.enroll(email: String, password: String) = kotlinx.coroutines.runBlocking {
-        biometrics.save(biometrics.prepareEncrypt().let { (it as Result.Success).data }, email, password)
-    }
+    private fun AuthTestGraph.enroll(email: String, password: String) =
+        kotlinx.coroutines.runBlocking {
+            biometrics.save(
+                biometrics.prepareEncrypt().let { (it as Result.Success).data },
+                email,
+                password
+            )
+        }
 }

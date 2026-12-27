@@ -1,17 +1,13 @@
 package com.example.feature.chat.model.domain
 
-/** A room this device has joined. */
 data class ChatRoom(
     val roomId: String,
     val roomName: String,
     val lastMessagePreview: String?,
-    /** When the room last had a message, or when it was joined if it has none. Rooms sort by this. */
-    val activityAt: Long,
+    val activityAt: Long, // When the room last had a message, or when it was joined if it has none. Rooms sort by this.
     val unreadCount: Int,
-    /** A join or leave the server hasn't confirmed yet; the user can retry it. Null once the server has it. */
-    val pending: RoomPending? = null,
-    /** A join or leave of this room is on its way to the server (from the user, or retried on reconnect). */
-    val isUpdating: Boolean = false,
+    val pending: RoomPending? = null, // A join or leave the server hasn't confirmed yet; the user can retry it. Null once the server has it.
+    val isUpdating: Boolean = false, // A join or leave of this room is on its way to the server (from the user, or retried on reconnect)
 )
 
 /**
@@ -26,7 +22,6 @@ enum class RoomPending {
     LEAVE,
 }
 
-/** How one background (REST) attempt at a pending join or leave went, and so what the retry job does next. */
 enum class BackgroundRoomOutcome {
     /** The server has it; the room is no longer pending. */
     DONE,
@@ -42,9 +37,11 @@ enum class BackgroundRoomOutcome {
 
     /** The server refused this request; the room stays pending for the socket or the user's Retry. */
     REFUSED,
+
+    /** The server couldn't be verified (pinning or certificate check failed): stop; retrying won't fix it. */
+    INSECURE,
 }
 
-/** A room found by search, which may or may not be joined yet. */
 data class RoomSummary(
     val roomId: String,
     val roomName: String,
@@ -72,15 +69,11 @@ enum class MessageStatus {
     FAILED,
 }
 
-/** Who "I" am in chat: the signed-in account (server mode), or this install's own identity (no server). */
 data class ChatProfile(
-    /** The account id, or this install's random id; identifies "my" messages. */
     val userId: String,
-    /** Shown to others with each message; chosen at registration (or on first use without a server). */
     val displayName: String,
 )
 
-/** Where the chat identity stands. */
 sealed interface ChatIdentity {
     /** Server mode with no one signed in (the app is on the sign-in screen). */
     data object Unavailable : ChatIdentity
@@ -92,7 +85,6 @@ sealed interface ChatIdentity {
     data class Ready(val profile: ChatProfile, val isAccount: Boolean) : ChatIdentity
 }
 
-/** What the room list shows about "me". Built by `ObserveChatAccountUseCase`. */
 data class ChatAccount(
     val displayName: String,
     /** Ask for a name, and don't let chat be used before. */
@@ -101,4 +93,14 @@ data class ChatAccount(
     val canSignOut: Boolean,
 )
 
-enum class ConnectionState { DISCONNECTED, CONNECTING, CONNECTED }
+enum class ConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    INSECURE, // Not connected: the last attempt reached a server that couldn't be verified (pinning or certificate check).
+}
+
+data class ChatConnection(
+    val isOnline: Boolean,
+    val isInsecure: Boolean = false,
+)

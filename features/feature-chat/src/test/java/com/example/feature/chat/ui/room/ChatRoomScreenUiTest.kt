@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -28,12 +29,18 @@ class ChatRoomScreenUiTest {
 
     private val actions = mutableListOf<ChatRoomAction>()
 
-    private fun show(vararg messages: ChatMessageUi, loadingOlder: Boolean = false) = compose.setContent {
+    private fun show(
+        vararg messages: ChatMessageUi,
+        loadingOlder: Boolean = false,
+        isOnline: Boolean = true,
+        isInsecure: Boolean = false,
+    ) = compose.setContent {
         MaterialTheme {
             ChatRoomScreen(
                 state = ChatRoomState(
                     roomName = "Hiking",
-                    isOnline = true,
+                    isOnline = isOnline,
+                    isInsecure = isInsecure,
                     messages = persistentListOf(*messages),
                     loadingOlder = loadingOlder,
                 ),
@@ -83,5 +90,25 @@ class ChatRoomScreenUiTest {
     fun `no loading row otherwise`() {
         show(ui("m1", mine = false))
         compose.onNodeWithTag(ChatTestTags.LOADING_OLDER).assertDoesNotExist()
+    }
+
+    @Test
+    fun `online shows no banner`() {
+        show(ui("m1", mine = false))
+        compose.onNodeWithTag(ChatTestTags.OFFLINE_BANNER).assertDoesNotExist()
+    }
+
+    @Test
+    fun `offline shows the banner in the room too`() {
+        show(ui("m1", mine = false), isOnline = false)
+        compose.onNodeWithTag(ChatTestTags.OFFLINE_BANNER).assertIsDisplayed()
+        compose.onNodeWithText("Offline", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a server that can't be verified says so in the room`() {
+        show(ui("m1", mine = false), isOnline = false, isInsecure = true)
+        compose.onNodeWithText("Can't verify the chat server's certificate", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Offline", substring = true).assertDoesNotExist()
     }
 }

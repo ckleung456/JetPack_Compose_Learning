@@ -45,6 +45,7 @@ fun Error.toFormErrors(isRegistration: Boolean): FormErrors = when (this) {
     )
 
     AuthError.Network -> FormErrors(form = UiText.StringResource(R.string.auth_error_network))
+    AuthError.InsecureConnection -> FormErrors(form = UiText.StringResource(R.string.auth_error_insecure))
     AuthError.RequestInProgress -> FormErrors(form = UiText.StringResource(R.string.auth_error_in_progress))
     AuthError.SessionExpired -> FormErrors(form = UiText.StringResource(R.string.auth_error_session_expired))
     BiometricError.Invalidated -> FormErrors(form = UiText.StringResource(R.string.auth_error_biometric_invalidated))

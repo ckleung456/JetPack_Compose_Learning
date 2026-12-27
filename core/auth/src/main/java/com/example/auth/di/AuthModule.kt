@@ -1,5 +1,6 @@
 package com.example.auth.di
 
+import com.example.auth.server.ServerConfig
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -68,12 +69,17 @@ abstract class AuthModule {
         @Provides
         fun provideClock(): AuthClock = AuthClock { System.currentTimeMillis() }
 
+        /**
+         * The base of every client for the app's own server (REST, the chat WebSocket, background calls), so all of
+         * them get the server's pins (none in debug). Third-party APIs use their own clients.
+         */
         @Provides
         @Singleton
         @PublicClient
-        fun providePublicClient(): OkHttpClient = OkHttpClient.Builder()
+        fun providePublicClient(server: ServerConfig): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .apply { server.certificatePinner()?.let { certificatePinner(it) } }
             .build()
 
         @Provides

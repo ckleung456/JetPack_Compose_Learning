@@ -1,5 +1,6 @@
 package com.example.feature.auth.model.di
 
+import com.example.auth.server.ServerConfig
 import com.example.auth.data.AccountRemoteRepository
 import com.example.auth.data.AuthRemoteRepository
 import com.example.auth.di.AuthenticatedClient
@@ -51,43 +52,61 @@ abstract class AuthFeatureModule {
     abstract fun bindAssistantSkill(impl: AuthAssistantSkill): AssistantSkill
 
     companion object {
-        /** The relay server's REST base, e.g. http://10.0.2.2:8080/ (always ends with a slash for Retrofit). */
-        private val baseUrl =
-            BuildConfig.AUTH_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" }
-
+        // The relay server's REST base comes from ServerConfig (the app's build type), e.g. http://10.0.2.2:8080/ in
+        // debug; the clients carry its pins.
         @Provides
         @Singleton
-        fun provideAuthApi(@PublicClient client: OkHttpClient): AuthApi =
-            retrofit(client).create(AuthApi::class.java)
+        fun provideAuthApi(
+            @PublicClient client: OkHttpClient,
+            server: ServerConfig
+        ): AuthApi =
+            retrofit(
+                client = client,
+                server = server
+            ).create(AuthApi::class.java)
 
         @Provides
         @ServerBaseUrl
-        fun provideServerBaseUrl(): String = baseUrl
+        fun provideServerBaseUrl(server: ServerConfig): String = server.apiBaseUrl
 
         @Provides
         @Singleton
-        fun provideHealthApi(@PublicClient client: OkHttpClient): HealthApi = retrofit(
-            client.newBuilder().callTimeout(4, TimeUnit.SECONDS).build()
-        ).create(HealthApi::class.java)
+        fun provideHealthApi(
+            @PublicClient client: OkHttpClient,
+            server: ServerConfig
+        ): HealthApi =
+            retrofit(
+                client = client.newBuilder().callTimeout(4, TimeUnit.SECONDS).build(),
+                server = server,
+            ).create(HealthApi::class.java)
 
         @Provides
         @Singleton
-        fun provideAccountApi(@AuthenticatedClient client: OkHttpClient): AccountApi =
-            retrofit(client).create(AccountApi::class.java)
+        fun provideAccountApi(
+            @AuthenticatedClient client: OkHttpClient,
+            server: ServerConfig
+        ): AccountApi =
+            retrofit(
+                client = client,
+                server = server
+            ).create(AccountApi::class.java)
 
-        private fun retrofit(client: OkHttpClient): Retrofit = Retrofit.Builder()
-            .baseUrl(baseUrl)
-            .client(
-                client.newBuilder().apply {
-                    // Headers only, and never in release: bodies hold passwords and tokens.
-                    if (BuildConfig.DEBUG) {
-                        addInterceptor(
-                            HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BASIC)
-                        )
-                    }
-                }.build()
-            )
-            .addConverterFactory(GsonConverterFactory.create())
-            .build()
+        private fun retrofit(
+            client: OkHttpClient,
+            server: ServerConfig
+        ): Retrofit =
+            Retrofit.Builder()
+                .baseUrl(server.apiBaseUrl)
+                .client(
+                    client.newBuilder().apply {
+                        if (BuildConfig.DEBUG) {
+                            addInterceptor(
+                                HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BASIC)
+                            )
+                        }
+                    }.build()
+                )
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
     }
 }

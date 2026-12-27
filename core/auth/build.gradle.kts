@@ -24,4 +24,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
     testImplementation(libs.okhttp3.mockwebserver)
+    testImplementation(libs.okhttp3.tls)
 }

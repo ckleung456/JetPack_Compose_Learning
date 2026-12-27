@@ -4,3 +4,5 @@ data/
 .env
 *.json.key
 service-account*.json
+# Local TLS test CA, keys and certificates (npm run tls:dev)
+certs/

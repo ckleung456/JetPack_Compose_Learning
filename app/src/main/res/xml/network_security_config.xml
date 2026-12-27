@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Release (and the base for every build): HTTPS only, trusting the system CAs. Android allows cleartext by default
+    below API 28, and minSdk is 24, so this is what keeps release builds off plain HTTP there. The app's own server is
+    also pinned, in OkHttp (ServerConfig in :core:auth). Debug overrides this file (src/debug/res/xml) to reach the
+    local server; staging uses a generated one (app/build.gradle.kts).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -176,10 +176,12 @@ fun ChatRoomsScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(modifier = Modifier
-            .fillMaxSize()
-            .padding(padding)) {
-            if (!state.isOnline) OfflineBanner()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (!state.isOnline) OfflineBanner(insecure = state.isInsecure)
             if (state.search.isActive) {
                 SearchContent(
                     state = state.search,
@@ -203,9 +205,9 @@ fun ChatRoomsScreen(
 }
 
 @Composable
-internal fun OfflineBanner(modifier: Modifier = Modifier) {
+internal fun OfflineBanner(modifier: Modifier = Modifier, insecure: Boolean = false) {
     Text(
-        text = stringResource(R.string.chat_offline_banner),
+        text = stringResource(if (insecure) R.string.chat_insecure_banner else R.string.chat_offline_banner),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onErrorContainer,
         textAlign = TextAlign.Center,
@@ -400,9 +402,11 @@ private fun SearchResultRow(result: RoomResultUi, isBusy: Boolean, onClick: () -
 
 @Composable
 private fun EmptyMessage(text: String) {
-    Box(modifier = Modifier
-        .fillMaxWidth()
-        .padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp), contentAlignment = Alignment.Center
+    ) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,

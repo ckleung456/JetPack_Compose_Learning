@@ -82,6 +82,22 @@ class ChatMembershipRemoteTest {
     }
 
     @Test
+    fun `a server whose key isn't pinned is insecure, not retried later, and gets nothing`() = runTest {
+        val tls = PinnedTlsServer()
+        try {
+            val pinned = ChatMembershipRemoteImpl(tls.api(pinned = false))
+
+            assertEquals(BackgroundRoomOutcome.INSECURE, pinned.leave("hiking"))
+            assertEquals(0, tls.server.requestCount)
+
+            tls.server.enqueue(MockResponse().setResponseCode(204))
+            assertEquals(BackgroundRoomOutcome.DONE, ChatMembershipRemoteImpl(tls.api(pinned = true)).leave("hiking"))
+        } finally {
+            tls.server.shutdown()
+        }
+    }
+
+    @Test
     fun `no answer at all is tried again later`() = runTest {
         server.shutdown()
 

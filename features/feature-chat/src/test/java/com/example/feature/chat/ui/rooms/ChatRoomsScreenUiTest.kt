@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -99,5 +100,12 @@ class ChatRoomsScreenUiTest {
     fun `offline shows a banner`() {
         show(ChatRoomsState(isLoaded = true, isOnline = false))
         compose.onNodeWithTag(ChatTestTags.OFFLINE_BANNER).assertIsDisplayed()
+        compose.onNodeWithText("Offline", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a server that can't be verified says so in the banner`() {
+        show(ChatRoomsState(isLoaded = true, isOnline = false, isInsecure = true))
+        compose.onNodeWithText("Can't verify the chat server's certificate", substring = true).assertIsDisplayed()
     }
 }

@@ -42,6 +42,11 @@ class ObserveAppGateUseCase @Inject constructor(
         when (mode) {
             AppMode.UNSET -> when (check) {
                 ServerCheck.UNREACHABLE -> AppGate.ServerUnreachable(serverUrl = health.serverUrl)
+                ServerCheck.INSECURE -> AppGate.ServerUnreachable(
+                    serverUrl = health.serverUrl,
+                    insecure = true
+                )
+
                 else -> AppGate.ChooseMode(
                     serverUrl = health.serverUrl,
                     isChecking = check == ServerCheck.CHECKING

@@ -1,5 +1,6 @@
 package com.example.feature.auth
 
+import com.example.feature.auth.module.network.ServerReachability
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -71,6 +72,7 @@ class InMemorySessionLocal : SessionLocalRepository {
     override suspend fun write(session: StoredSession) {
         this.session = session
     }
+
     override suspend fun clear() {
         session = null
     }
@@ -89,6 +91,7 @@ fun grantFor(email: String, displayName: String = "Sam") = AuthGrant(
 class FakeAuthRemote : AuthRemoteRepository {
     val calls = mutableListOf<String>()
     var error: AuthError? = null
+
     /** The Idempotency-Key of each register call, in order. */
     val registerKeys = mutableListOf<String?>()
 
@@ -104,12 +107,17 @@ class FakeAuthRemote : AuthRemoteRepository {
         return error?.let { Result.Error(it) } ?: Result.Success(grantFor(email, displayName))
     }
 
-    override suspend fun login(email: String, password: String, deviceId: String): Result<AuthGrant, AuthError> {
+    override suspend fun login(
+        email: String,
+        password: String,
+        deviceId: String
+    ): Result<AuthGrant, AuthError> {
         calls += "login:$email:$deviceId"
         return error?.let { Result.Error(it) } ?: Result.Success(grantFor(email))
     }
 
-    override suspend fun refresh(refreshToken: String): Result<AuthGrant, AuthError> = Result.Error(AuthError.SessionExpired)
+    override suspend fun refresh(refreshToken: String): Result<AuthGrant, AuthError> =
+        Result.Error(AuthError.SessionExpired)
 }
 
 /** Fingerprint sign-in without the Keystore: "encrypts" in memory; [capable], [invalidated] simulate the device. */
@@ -133,11 +141,16 @@ class FakeBiometricStore : BiometricCredentialStore {
             clear()
             Result.Error(BiometricError.Invalidated)
         }
+
         saved.value == null -> Result.Error(BiometricError.NotEnrolled)
         else -> Result.Success(challenge(false))
     }
 
-    override suspend fun save(challenge: BiometricChallenge, email: String, password: String): EmptyResult<BiometricError> {
+    override suspend fun save(
+        challenge: BiometricChallenge,
+        email: String,
+        password: String
+    ): EmptyResult<BiometricError> {
         saved.value = BiometricCredentials(email, password)
         _declined.value = false
         return Result.Success(Unit)
@@ -154,7 +167,8 @@ class FakeBiometricStore : BiometricCredentialStore {
         saved.value = null
     }
 
-    private fun challenge(encrypt: Boolean) = BiometricChallenge(Cipher.getInstance("AES/GCM/NoPadding"), encrypt)
+    private fun challenge(encrypt: Boolean) =
+        BiometricChallenge(Cipher.getInstance("AES/GCM/NoPadding"), encrypt)
 }
 
 class FakeServerModes(initial: AppMode = AppMode.UNSET) : ServerModeRepository {
@@ -169,9 +183,16 @@ class FakeServerModes(initial: AppMode = AppMode.UNSET) : ServerModeRepository {
 class FakeServerHealth(var reachable: Boolean = true) : ServerHealthRepository {
     override val serverUrl = "http://10.0.2.2:8080/"
     var checks = 0
-    override suspend fun isReachable(): Boolean {
+
+    /** It answers, but fails the pinning or certificate check. */
+    var insecure = false
+    override suspend fun check(): ServerReachability {
         checks++
-        return reachable
+        return when {
+            insecure -> ServerReachability.INSECURE
+            reachable -> ServerReachability.REACHABLE
+            else -> ServerReachability.UNREACHABLE
+        }
     }
 }
 
@@ -184,7 +205,8 @@ class FakeAccountActions(private val sessions: SessionManager) : AccountActions 
         return Result.Success(Unit)
     }
 
-    override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> = error("not used")
+    override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> =
+        error("not used")
 }
 
 class AuthTestGraph(scope: CoroutineScope) {
@@ -208,7 +230,9 @@ class AuthTestGraph(scope: CoroutineScope) {
     fun login() = LoginUseCase(remote, deviceIds, offerRule)
     fun register() = RegisterUseCase(remote, deviceIds, offerRule)
     fun completeSignIn() = CompleteSignInUseCase(sessions, biometrics)
-    fun enrollmentFlow() = BiometricEnrollmentFlow(PrepareBiometricEnrollmentUseCase(biometrics), completeSignIn())
+    fun enrollmentFlow() =
+        BiometricEnrollmentFlow(PrepareBiometricEnrollmentUseCase(biometrics), completeSignIn())
+
     fun observeBiometric() = ObserveBiometricSignInUseCase(biometrics)
     fun prepareBiometricSignIn() = PrepareBiometricSignInUseCase(biometrics)
     fun biometricSignIn() = BiometricSignInUseCase(biometrics, remote, deviceIds, sessions)

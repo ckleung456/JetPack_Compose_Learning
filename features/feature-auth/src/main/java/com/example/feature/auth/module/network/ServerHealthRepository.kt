@@ -1,5 +1,6 @@
 package com.example.feature.auth.module.network
 
+import com.example.auth.network.isInsecureConnection
 import kotlinx.coroutines.CancellationException
 import okhttp3.ResponseBody
 import retrofit2.Response
@@ -17,21 +18,31 @@ interface ServerHealthRepository {
     /** Where the app looks for the server, shown to the user when it can't be reached. */
     val serverUrl: String
 
-    suspend fun isReachable(): Boolean
+    suspend fun check(): ServerReachability
+}
+
+enum class ServerReachability {
+    REACHABLE,
+    UNREACHABLE,
+
+    /** It answered, but couldn't be verified: its key isn't pinned, or its certificate isn't trusted. */
+    INSECURE,
 }
 
 class ServerHealthRepositoryImpl @Inject constructor(
     private val api: HealthApi,
     @ServerBaseUrl override val serverUrl: String,
 ) : ServerHealthRepository {
-    override suspend fun isReachable(): Boolean = try {
-        api.health().use { it.isSuccessful }
+    override suspend fun check(): ServerReachability = try {
+        if (api.health()
+                .use { it.isSuccessful }
+        ) ServerReachability.REACHABLE else ServerReachability.UNREACHABLE
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
-        false
-    } catch (e: RuntimeException) {
-        false
+        if (e.isInsecureConnection()) ServerReachability.INSECURE else ServerReachability.UNREACHABLE
+    } catch (_: RuntimeException) {
+        ServerReachability.UNREACHABLE
     }
 
     private inline fun <T> Response<ResponseBody>.use(block: (Response<ResponseBody>) -> T): T =

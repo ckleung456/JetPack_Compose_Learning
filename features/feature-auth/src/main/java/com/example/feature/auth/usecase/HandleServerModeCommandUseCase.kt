@@ -32,19 +32,31 @@ class HandleServerModeCommandUseCase @Inject constructor(
         }
         if (modes.current() == target) {
             return command.success(
-                resId = if (target == AppMode.SERVER) R.string.assistant_server_mode_already_server else R.string.assistant_server_mode_already_local
+                resId = if (target == AppMode.SERVER) {
+                    R.string.assistant_server_mode_already_server
+                } else {
+                    R.string.assistant_server_mode_already_local
+                }
             )
         }
         return when (val output = setServerMode(target).awaitOutcome()) {
             is UseCaseOutputWithStatus.Success -> command.success(
-                resId = if (target == AppMode.SERVER) R.string.assistant_server_mode_server else R.string.assistant_server_mode_local
+                resId = if (target == AppMode.SERVER) {
+                    R.string.assistant_server_mode_server
+                } else {
+                    R.string.assistant_server_mode_local
+                }
             )
 
             is UseCaseOutputWithStatus.Failed -> when (val error = output.error) {
                 is ServerModeError.Unreachable ->
                     command.outcome(
                         status = AssistantOutcomeStatus.FAILED,
-                        resId = R.string.assistant_server_mode_unreachable,
+                        resId = if (error.insecure) {
+                            R.string.assistant_server_mode_insecure
+                        } else {
+                            R.string.assistant_server_mode_unreachable
+                        },
                         error.serverUrl
                     )
 
