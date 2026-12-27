@@ -5,6 +5,7 @@ import com.example.auth.biometric.BiometricCredentialStore
 import com.example.auth.data.AuthRemoteRepository
 import com.example.auth.data.DeviceIdRepository
 import com.example.auth.model.AuthError
+import com.example.auth.model.AuthGrant
 import com.example.auth.model.AuthUser
 import com.example.auth.session.SessionManager
 import com.example.domain.Result
@@ -24,9 +25,9 @@ class BiometricSignInUseCase @Inject constructor(
     private val remote: AuthRemoteRepository,
     private val deviceIds: DeviceIdRepository,
     private val sessions: SessionManager,
-) : FlowUseCase<BiometricChallenge, AuthUser, AuthUser>() {
+) : FlowUseCase<BiometricChallenge, AuthGrant, AuthUser>() {
 
-    override suspend fun flowWork(input: BiometricChallenge): Flow<AuthUser> = flow {
+    override suspend fun flowWork(input: BiometricChallenge): Flow<AuthGrant> = flow {
         val credentials = store.read(challenge = input).getOrThrow()
         val result = remote.login(
             email = credentials.email,
@@ -36,9 +37,9 @@ class BiometricSignInUseCase @Inject constructor(
         if (result is Result.Error && result.error == AuthError.InvalidCredentials) store.clear()
         val grant = result.getOrThrow()
         sessions.onSignedIn(grant = grant)
-        emit(grant.user)
+        emit(grant)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: AuthUser) =
-        UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: AuthGrant) =
+        UseCaseOutputWithStatus.Success(intermediate.user)
 }

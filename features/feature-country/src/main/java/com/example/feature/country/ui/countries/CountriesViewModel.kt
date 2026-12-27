@@ -192,17 +192,25 @@ class CountriesViewModel @Inject constructor(
     }
 
     private suspend fun runSearch(query: String) {
-        searchCountriesUseCase.invoke(
-            input = SearchInput(
-                query = query,
-                countries = _countries,
-                currentState = _uiState.value
-            )
-        ).collect { state ->
-            if (state is UseCaseOutputWithStatus.Success) {
-                _uiState.update {
-                    state.result
+        searchCountriesUseCase(input = SearchInput(query = query, countries = _countries)).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit // filtering on the device: nothing to show meanwhile
+                // Into the state as it is now, so a change made while searching isn't overwritten; a list that
+                // stopped showing (reloading, failed) is left alone.
+                is UseCaseOutputWithStatus.Success -> _uiState.update { current ->
+                    if (current is UIState.Success) {
+                        UIState.Success(
+                            data = current.data.copy(
+                                countries = output.result,
+                                searchState = current.data.searchState.copy(query = query)
+                            )
+                        )
+                    } else {
+                        current
+                    }
                 }
+
+                is UseCaseOutputWithStatus.Failed -> Unit // keeps the list shown
             }
         }
     }
