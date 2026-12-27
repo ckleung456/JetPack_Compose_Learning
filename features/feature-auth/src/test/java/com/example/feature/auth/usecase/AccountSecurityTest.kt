@@ -19,6 +19,7 @@ import com.example.domain.usecase.UseCaseOutputWithStatus.Success
 import com.example.feature.auth.AuthTestGraph
 import com.example.feature.auth.MainDispatcherRule
 import com.example.feature.auth.R
+import com.example.feature.auth.model.domain.ChangePassword
 import com.example.feature.auth.model.domain.ServerSettingsAction
 import com.example.feature.auth.model.domain.ServerSettingsDialog
 import com.example.feature.auth.model.domain.ServerSettingsEvent
@@ -52,9 +53,9 @@ class AccountSecurityTest {
         val graph = AuthTestGraph(backgroundScope)
         graph.signIn()
 
-        val output = graph.changePassword()(ChangePasswordInput("old password", "new password 1")).toList().last()
+        val output = graph.changePassword()(ChangePassword.Input("old password", "new password 1")).toList().last()
 
-        assertEquals(Success(PasswordChanged(reEnrollBiometric = false)), output)
+        assertEquals(Success(ChangePassword.Output(reEnrollBiometric = false)), output)
         assertEquals("new password 1", graph.accountRemote.password)
         assertEquals("refresh-2", graph.local.session?.refreshToken)
         assertTrue(graph.sessions.state.value is SessionState.SignedIn)
@@ -67,9 +68,9 @@ class AccountSecurityTest {
         graph.signIn()
         graph.biometrics.save(BiometricChallenge(Cipher.getInstance("AES/GCM/NoPadding"), true), "sam@example.test", "old password")
 
-        val output = graph.changePassword()(ChangePasswordInput("old password", "new password 1")).toList().last()
+        val output = graph.changePassword()(ChangePassword.Input("old password", "new password 1")).toList().last()
 
-        assertEquals(Success(PasswordChanged(reEnrollBiometric = true)), output)
+        assertEquals(Success(ChangePassword.Output(reEnrollBiometric = true)), output)
         assertNull(graph.biometrics.savedCredentials)
     }
 
@@ -79,7 +80,7 @@ class AccountSecurityTest {
         graph.signIn()
         graph.biometrics.save(BiometricChallenge(Cipher.getInstance("AES/GCM/NoPadding"), true), "sam@example.test", "old password")
 
-        val output = graph.changePassword()(ChangePasswordInput("not it", "new password 1")).toList().last()
+        val output = graph.changePassword()(ChangePassword.Input("not it", "new password 1")).toList().last()
 
         assertEquals(AuthError.WrongPassword, (output as Failed).error)
         assertEquals("old password", graph.accountRemote.password)
@@ -92,7 +93,7 @@ class AccountSecurityTest {
         val graph = AuthTestGraph(backgroundScope)
         graph.signIn()
 
-        val output = graph.changePassword()(ChangePasswordInput("old password", "short")).toList().last()
+        val output = graph.changePassword()(ChangePassword.Input("old password", "short")).toList().last()
 
         assertEquals(AuthError.Validation(AuthField.PASSWORD), (output as Failed).error)
         assertTrue(graph.accountRemote.calls.isEmpty())

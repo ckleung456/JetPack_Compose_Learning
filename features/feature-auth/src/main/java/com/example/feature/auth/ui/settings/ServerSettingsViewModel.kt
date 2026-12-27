@@ -11,13 +11,13 @@ import com.example.domain.assistant.AssistantCommand
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.auth.R
 import com.example.feature.auth.assistant.serverModeFailure
+import com.example.feature.auth.model.domain.ChangePassword
 import com.example.feature.auth.model.domain.ServerModeError
 import com.example.feature.auth.model.domain.ServerSettingsAction
 import com.example.feature.auth.model.domain.ServerSettingsDialog
 import com.example.feature.auth.model.domain.ServerSettingsEvent
 import com.example.feature.auth.model.domain.ServerSettingsState
 import com.example.feature.auth.model.domain.toFormErrors
-import com.example.feature.auth.usecase.ChangePasswordInput
 import com.example.feature.auth.usecase.ChangePasswordUseCase
 import com.example.feature.auth.usecase.DeleteAccountUseCase
 import com.example.feature.auth.usecase.HandleServerModeCommandUseCase
@@ -190,11 +190,19 @@ class ServerSettingsViewModel @Inject constructor(
     }
 
     private fun changePassword(dialog: ServerSettingsDialog.ChangePassword) {
-        changePasswordUseCase(ChangePasswordInput(dialog.currentPassword, dialog.newPassword))
+        changePasswordUseCase(
+            input = ChangePassword.Input(
+                currentPassword = dialog.currentPassword,
+                newPassword = dialog.newPassword
+            )
+        )
             .onEach { output ->
                 when (output) {
                     is UseCaseOutputWithStatus.Progress -> updateDialog<ServerSettingsDialog.ChangePassword> {
-                        it.copy(isSubmitting = true, formError = null)
+                        it.copy(
+                            isSubmitting = true,
+                            formError = null
+                        )
                     }
 
                     is UseCaseOutputWithStatus.Success -> {
