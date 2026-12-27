@@ -92,8 +92,9 @@ Wait until it prints `chat-relay listening on :8080 (REST /v1, WebSocket /ws)`. 
 | --- | --- |
 | **Android emulator** | Nothing. The defaults `AUTH_API_BASE_URL=http://10.0.2.2:8080/` and `CHAT_RELAY_WS_URL=ws://10.0.2.2:8080/ws` (in `local.defaults.properties`) already reach your computer. `10.0.2.2` is the emulator's address for the host machine. |
 | **Phone over USB** | Run `adb reverse tcp:8080 tcp:8080`, so the phone's `localhost:8080` reaches your computer. Then add `AUTH_API_BASE_URL=http://localhost:8080/` and `CHAT_RELAY_WS_URL=ws://localhost:8080/ws` to `local.properties` and rebuild. Run `adb reverse` again each time you reconnect the phone. |
+| **Phone on the same Wi-Fi** | Find your computer's local IP (e.g. `192.168.1.20`), then add `AUTH_API_BASE_URL=http://192.168.1.20:8080/` and `CHAT_RELAY_WS_URL=ws://192.168.1.20:8080/ws` to `local.properties` and rebuild. No cable needed; your computer's firewall must let port 8080 in. |
 
-Debug builds may use plain `http://` and `ws://` only for `10.0.2.2`, `localhost` and `127.0.0.1` (`app/src/debug/res/xml/network_security_config.xml`). Staging and release builds need `https://` and `wss://`, and pin the server's keys (see [TLS and certificate pinning](auth.md#tls-and-certificate-pinning)). After you change `local.properties`, rebuild the app: the URLs are compiled into `BuildConfig`.
+Debug builds may use plain `http://` and `ws://` only to `10.0.2.2`, `localhost`, `127.0.0.1`, and the host in your debug URLs. The build generates that list (`:app:generateDebugNetworkSecurityConfig`), and fails if a plain-HTTP host may be on the internet: it must be a private IP (`10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`, or IPv6 `fc00::/7`, `fe80::/10`), loopback, or a name with no dot or ending in `.local`, `.lan`, `.home.arpa` or `.internal`. Staging and release builds need `https://` and `wss://`, and pin the server's keys (see [TLS and certificate pinning](auth.md#tls-and-certificate-pinning)). After you change `local.properties`, rebuild the app: the URLs are compiled into `BuildConfig`.
 
 ### 3. Run the app and open the chat
 
@@ -149,7 +150,8 @@ It signs in as `peer-alex@example.test` (registering on first use), joins the ro
 | Symptom | Likely cause |
 | --- | --- |
 | Offline banner never goes away | The server isn't running, or the URL is wrong. Check <http://localhost:8080/healthz>. On a phone, `adb reverse` was not run (or the phone was reconnected since), or `local.properties` was changed without rebuilding. |
-| `CLEARTEXT communication ... not permitted` in Logcat | A staging or release build, or a host other than `10.0.2.2`/`localhost` over `ws://`. Use a debug build, or `wss://`. |
+| `CLEARTEXT communication ... not permitted` in Logcat | A staging or release build, or a debug build reaching a plain-HTTP host that isn't in its URLs. Use a debug build with that host in `AUTH_API_BASE_URL`/`CHAT_RELAY_WS_URL`, or `https://`/`wss://`. |
+| Build fails: "The debug build allows cleartext only to the local network" | A debug URL uses `http://` or `ws://` to a public host. Use `https://`/`wss://` for it, or the server's local address. |
 | Banner: "Can't verify the chat server's certificate" | The server's key isn't one of the build's pins, or its certificate isn't trusted (staging: is `STAGING_CA_CERT` set, and the server started with `certs/server.crt`?). See [TLS and certificate pinning](auth.md#tls-and-certificate-pinning). |
 | `EADDRINUSE` when starting the server | Port 8080 is taken. Create `server/chat-relay/.env` with `PORT=8081`; the `dev`, `start` and `peer` scripts read it. Then use `:8081` in `CHAT_RELAY_WS_URL` and in `adb reverse`. |
 | `npm run dev` fails with `node:sqlite` errors | Node is older than 22.13. |

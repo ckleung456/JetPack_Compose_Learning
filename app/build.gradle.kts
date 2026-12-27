@@ -1,5 +1,8 @@
+import com.example.myapplication.buildlogic.BUILT_IN_CLEARTEXT_HOSTS
 import com.example.myapplication.buildlogic.JPUSH_ROBOLECTRIC_JVM_ARGS
 import com.example.myapplication.buildlogic.ServerEndpoints
+import com.example.myapplication.buildlogic.cleartextHostProblems
+import com.example.myapplication.buildlogic.cleartextHosts
 import com.example.myapplication.buildlogic.jpushManifestPlaceholders
 import com.example.myapplication.buildlogic.secureEndpointProblems
 import java.net.URI
@@ -48,7 +51,8 @@ fun serverProperty(key: String, fallback: String = ""): String =
 /**
  * The app's own server for each build type (see docs/features/auth.md, "TLS and certificate pinning"):
  *
- *   debug     the local server over plain HTTP (AUTH_API_BASE_URL, CHAT_RELAY_WS_URL); no pins
+ *   debug     the local server (AUTH_API_BASE_URL, CHAT_RELAY_WS_URL), plain HTTP allowed to its host if that host
+ *             is on the local network; no pins
  *   staging   https/wss with pins (STAGING_*); defaults to the local server on :8443 (npm run tls:dev)
  *   release   https/wss with pins (RELEASE_*); no defaults: set them for a production build
  *
@@ -94,12 +98,16 @@ android {
         manifestPlaceholders["HMS_APP_ID"] = localProperty("HMS_APP_ID")
         // JPush and the Xiaomi/OPPO/vivo/Honor/Meizu push keys, entered exactly as their consoles show them.
         manifestPlaceholders += jpushManifestPlaceholders(::localProperty)
-        // No cleartext anywhere (res/xml/network_security_config.xml); debug allows it to the local machine only.
+        // No cleartext anywhere (res/xml/network_security_config.xml). Debug and staging generate their own below.
         manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config"
     }
 
     buildTypes {
-        debug { serverFields(serverEndpoints.getValue("debug")) }
+        debug {
+            serverFields(serverEndpoints.getValue("debug"))
+            // Generated below: cleartext to the local machine and to the debug server's host (if it's local), only.
+            manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_debug"
+        }
         release { serverFields(serverEndpoints.getValue("release")) }
         // A debuggable build that behaves like release on the network: TLS only, pinned. Libraries have no staging
         // variant, so they use their debug one. Same application id as debug, so it replaces a debug install.
@@ -159,13 +167,20 @@ abstract class CheckServerEndpoints : DefaultTask() {
 }
 
 /**
- * The staging network security config: no cleartext, and for the staging host, the system CAs plus the local test CA
- * from STAGING_CA_CERT (written by `npm run tls:dev` in server/chat-relay) when it is set. Pinning is on top of this,
- * in OkHttp: a certificate must chain to a trusted CA and carry a pinned key.
+ * A generated network security config, `xml/<fileName>.xml`: no cleartext, except to [cleartextHosts]; and, when
+ * [caCert] is set, the system CAs plus that CA for [caHost]. Fails when a cleartext host may be on the internet (see
+ * cleartextHostProblems in build-logic). Pinning is on top of this, in OkHttp.
  */
-abstract class StagingNetworkSecurityConfig : DefaultTask() {
+abstract class NetworkSecurityConfigTask : DefaultTask() {
     @get:Input
-    abstract val host: Property<String>
+    abstract val fileName: Property<String>
+    @get:Input
+    abstract val cleartextHosts: ListProperty<String>
+    @get:Input
+    abstract val checkedHosts: ListProperty<String>
+    @get:Input
+    @get:Optional
+    abstract val caHost: Property<String>
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.NONE)
@@ -175,45 +190,77 @@ abstract class StagingNetworkSecurityConfig : DefaultTask() {
 
     @TaskAction
     fun write() {
+        val problems = cleartextHostProblems(checkedHosts.get())
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "The debug build allows cleartext only to the local network. Fix AUTH_API_BASE_URL and " +
+                        "CHAT_RELAY_WS_URL (see docs/configuration.md):\n" + problems.joinToString("\n") { "  - $it" }
+            )
+        }
         val out = outputDir.get().asFile.apply { deleteRecursively() }
+        val name = fileName.get()
+        val cleartext = cleartextHosts.get().takeIf { it.isNotEmpty() }?.let { hosts ->
+            """
+    <domain-config cleartextTrafficPermitted="true">
+${hosts.joinToString("\n") { "        <domain includeSubdomains=\"false\">$it</domain>" }}
+    </domain-config>"""
+        }.orEmpty()
         val ca = caCert.orNull?.asFile
         val trustAnchors = if (ca == null) "" else {
+            val raw = name.removePrefix("network_security_config_") + "_ca"
             File(out, "raw").mkdirs()
-            ca.copyTo(File(out, "raw/staging_ca.pem"), overwrite = true)
+            ca.copyTo(File(out, "raw/$raw.pem"), overwrite = true)
             """
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">${host.get()}</domain>
+        <domain includeSubdomains="false">${caHost.get()}</domain>
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="@raw/staging_ca" />
+            <certificates src="@raw/$raw" />
         </trust-anchors>
     </domain-config>"""
         }
         File(out, "xml").mkdirs()
-        File(out, "xml/network_security_config_staging.xml").writeText(
+        File(out, "xml/$name.xml").writeText(
             """<?xml version="1.0" encoding="utf-8"?>
-<!-- Generated by :app:generateStagingNetworkSecurityConfig; see app/build.gradle.kts. -->
+<!-- Generated by $path; see NetworkSecurityConfigTask in app/build.gradle.kts. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />$trustAnchors
+    <base-config cleartextTrafficPermitted="false" />$cleartext$trustAnchors
 </network-security-config>
 """
         )
     }
 }
 
+/** Debug: cleartext to the local machine, and to the debug server's host when it's on the local network. */
+val debugNetworkSecurityConfig =
+    tasks.register<NetworkSecurityConfigTask>("generateDebugNetworkSecurityConfig") {
+        val configured = cleartextHosts(serverEndpoints.getValue("debug"))
+        fileName = "network_security_config_debug"
+        cleartextHosts = (BUILT_IN_CLEARTEXT_HOSTS + configured).distinct()
+        checkedHosts = configured
+        outputDir = layout.buildDirectory.dir("generated/res/debugNetworkSecurityConfig")
+    }
+
+/**
+ * Staging: no cleartext, and for the staging host, the system CAs plus the local test CA from STAGING_CA_CERT
+ * (written by `npm run tls:dev` in server/chat-relay) when it is set.
+ */
 val stagingNetworkSecurityConfig =
-    tasks.register<StagingNetworkSecurityConfig>("generateStagingNetworkSecurityConfig") {
-        host = URI(serverEndpoints.getValue("staging").apiBaseUrl).host.orEmpty()
+    tasks.register<NetworkSecurityConfigTask>("generateStagingNetworkSecurityConfig") {
+        fileName = "network_security_config_staging"
+        cleartextHosts = emptyList()
+        checkedHosts = emptyList()
+        caHost = URI(serverEndpoints.getValue("staging").apiBaseUrl).host.orEmpty()
         serverProperty("STAGING_CA_CERT").takeIf { it.isNotEmpty() }?.let { caCert = file(it) }
         outputDir = layout.buildDirectory.dir("generated/res/stagingNetworkSecurityConfig")
     }
 
 androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(debugNetworkSecurityConfig, NetworkSecurityConfigTask::outputDir)
+    }
     onVariants(selector().withBuildType("staging")) { variant ->
-        variant.sources.res?.addGeneratedSourceDirectory(
-            stagingNetworkSecurityConfig,
-            StagingNetworkSecurityConfig::outputDir
-        )
+        variant.sources.res?.addGeneratedSourceDirectory(stagingNetworkSecurityConfig, NetworkSecurityConfigTask::outputDir)
     }
     onVariants { variant ->
         val endpoints = serverEndpoints[variant.buildType] ?: return@onVariants
