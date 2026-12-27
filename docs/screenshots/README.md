@@ -25,6 +25,8 @@ The images in this folder are shown in the [screenshots gallery](../screenshots.
 - For the no-server shots and `server-unreachable.png`, keep the relay server stopped. For the sign-in shots, start it.
 - Run it with `DB_PATH` pointing at a throwaway file, so demo accounts don't land in `server/chat-relay/data`.
 - Use made-up accounts on `example.test`.
+- For `settings-delete-account.png` and `chat-deleted-user.png`, register a second account, create a room and post in it, then delete that account from Settings, capturing the dialog first. Sign in as another account, search for the room and join it: the deleted account's messages show **Deleted user**.
+- Password dialogs: close the keyboard with its collapse button before capturing, so the whole dialog shows.
 
 **Fingerprint (`auth-biometric-*.png`, `auth-login-fingerprint.png`).**
 1. Fingerprint sign-in needs a screen lock and an enrolled fingerprint. Set a PIN with `adb shell locksettings set-pin 1111`.

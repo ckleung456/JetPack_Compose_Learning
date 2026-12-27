@@ -55,6 +55,9 @@ export interface TokenServiceOptions {
 
 export const toPublicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, displayName: u.displayName });
 
+export const VERSION_CACHE_MAX = 10_000;
+const VERSION_CACHE_SWEEP_EVERY = 1_000;
+
 const sha256 = (s: string) => createHash("sha256").update(s).digest("base64url");
 
 /**
@@ -63,7 +66,13 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("base64url")
  * - refresh token: 32 random bytes, single use, rotated on every refresh, with reuse detection (see SessionStore).
  */
 export class TokenService {
+  /**
+   * Token versions trusted for [versionCacheMs], in front of Redis or the memory store. Expired entries are dropped
+   * every [VERSION_CACHE_SWEEP_EVERY] lookups, and it holds at most [VERSION_CACHE_MAX] (the oldest go first): a
+   * dropped entry only costs one more lookup.
+   */
   private versionCache = new Map<string, { version: number; until: number }>();
+  private versionLookups = 0;
   private readonly now: () => number;
 
   constructor(
@@ -123,7 +132,7 @@ export class TokenService {
   /** Signs out every device: their refresh tokens die now, and so do access tokens already issued (token version). */
   async revokeAll(userId: string): Promise<string[]> {
     const version = await this.users.bumpTokenVersion(userId);
-    this.versionCache.set(userId, { version, until: this.now() + this.cacheMs });
+    this.cacheVersion(userId, version);
     return this.sessions.revokeAll(userId, version);
   }
 
@@ -149,6 +158,7 @@ export class TokenService {
   }
 
   private async currentVersion(userId: string): Promise<number> {
+    if (++this.versionLookups % VERSION_CACHE_SWEEP_EVERY === 0) this.sweepVersionCache();
     const cached = this.versionCache.get(userId);
     if (cached && cached.until > this.now()) return cached.version;
     let version = await this.sessions.getVersion(userId);
@@ -156,8 +166,27 @@ export class TokenService {
       version = (await this.users.findById(userId))?.tokenVersion ?? -1;
       if (version >= 0) await this.sessions.setVersion(userId, version);
     }
-    this.versionCache.set(userId, { version, until: this.now() + this.cacheMs });
+    this.cacheVersion(userId, version);
     return version;
+  }
+
+  private cacheVersion(userId: string, version: number) {
+    // Re-inserted, so the Map's order stays oldest first.
+    this.versionCache.delete(userId);
+    this.versionCache.set(userId, { version, until: this.now() + this.cacheMs });
+    while (this.versionCache.size > VERSION_CACHE_MAX) {
+      this.versionCache.delete(this.versionCache.keys().next().value!);
+    }
+  }
+
+  private sweepVersionCache() {
+    const now = this.now();
+    for (const [userId, { until }] of this.versionCache) if (until <= now) this.versionCache.delete(userId);
+  }
+
+  /** How many token versions are cached, for tests. */
+  get versionCacheSize() {
+    return this.versionCache.size;
   }
 
   private async bundle(user: User, session: Session, refreshToken: string): Promise<TokenBundle> {

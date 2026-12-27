@@ -239,7 +239,8 @@ export class RedisSessionStore implements SessionStore {
 
 /**
  * DEMO FALLBACK when Redis isn't configured: the same rules with Maps, in this process only. Sessions are lost on
- * restart (everyone signs in again) and can't be shared by several server instances.
+ * restart (everyone signs in again) and can't be shared by several server instances. Every [sweepEvery] writes it
+ * drops what Redis would have expired (tokens, sessions, token versions), so a long run doesn't grow without bound.
  */
 export class MemorySessionStore implements SessionStore {
   readonly kind = "memory" as const;
@@ -249,11 +250,16 @@ export class MemorySessionStore implements SessionStore {
   >();
   private sessions = new Map<string, { session: Session; current: string; expiresAt: number }>();
   private byUser = new Map<string, Set<string>>();
-  private versions = new Map<string, number>();
+  private versions = new Map<string, { version: number; expiresAt: number }>();
+  private writes = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly sweepEvery = 1_000,
+  ) {}
 
   async create(session: Session, refreshHash: string, ttlS: number): Promise<void> {
+    this.wrote();
     const expiresAt = this.now() + ttlS * 1000;
     this.tokens.set(refreshHash, { session, rotated: false, expiresAt });
     this.sessions.set(session.sid, { session, current: refreshHash, expiresAt });
@@ -261,6 +267,7 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async rotate(oldHash: string, newHash: string, ttlS: number, graceMs = 0): Promise<RotateResult> {
+    this.wrote();
     const token = this.live(this.tokens, oldHash);
     if (!token) return { status: "invalid" };
     const { session } = token;
@@ -298,6 +305,7 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async revoke(sid: string): Promise<Session | undefined> {
+    this.wrote();
     const family = this.sessions.get(sid);
     if (!family) return undefined;
     this.tokens.delete(family.current);
@@ -324,7 +332,7 @@ export class MemorySessionStore implements SessionStore {
     const sids = [...(this.byUser.get(userId) ?? [])];
     for (const sid of sids) await this.revoke(sid);
     this.byUser.delete(userId);
-    this.versions.set(userId, newVersion);
+    this.setVersionNow(userId, newVersion);
     return sids;
   }
 
@@ -342,11 +350,45 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async getVersion(userId: string): Promise<number | null> {
-    return this.versions.get(userId) ?? null;
+    return this.live(this.versions, userId)?.version ?? null;
   }
 
   async setVersion(userId: string, version: number): Promise<void> {
-    this.versions.set(userId, version);
+    this.setVersionNow(userId, version);
+  }
+
+  /** Like Redis's `uver:` keys, a version expires; an expired one is read again from the user row. */
+  private setVersionNow(userId: string, version: number) {
+    this.versions.set(userId, { version, expiresAt: this.now() + VERSION_TTL_S * 1000 });
+  }
+
+  private wrote() {
+    if (++this.writes % this.sweepEvery === 0) this.sweep();
+  }
+
+  /**
+   * Drops what Redis would have expired: refresh tokens past their expiry (rotated ones are kept until then, for
+   * reuse detection), expired sessions, the ids of sessions that are gone, and expired token versions.
+   */
+  sweep() {
+    const now = this.now();
+    for (const [hash, token] of this.tokens) if (token.expiresAt <= now) this.tokens.delete(hash);
+    for (const [sid, family] of this.sessions) if (family.expiresAt <= now) this.sessions.delete(sid);
+    for (const [userId, sids] of this.byUser) {
+      for (const sid of sids) if (!this.sessions.has(sid)) sids.delete(sid);
+      if (sids.size === 0) this.byUser.delete(userId);
+    }
+    for (const [userId, v] of this.versions) if (v.expiresAt <= now) this.versions.delete(userId);
+  }
+
+  /** How many entries each map holds, for tests. */
+  sizes() {
+    return {
+      tokens: this.tokens.size,
+      sessions: this.sessions.size,
+      users: this.byUser.size,
+      versions: this.versions.size,
+    };
   }
 
   private userSessions(userId: string): Set<string> {

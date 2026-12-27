@@ -75,35 +75,50 @@ export class RedisRateLimiter implements RateLimiter {
 /** DEMO FALLBACK when Redis isn't configured: the same sliding window per process (limits aren't shared). */
 export class MemoryRateLimiter implements RateLimiter {
   readonly kind = "memory" as const;
-  private hits = new Map<string, number[]>();
+  /** Each key's hits, with its own window, so a sweep keeps a 15-minute or 1-hour count for its whole window. */
+  private hits = new Map<string, { times: number[]; windowMs: number }>();
   private sweeps = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly sweepEvery = 10_000,
+  ) {}
 
   async hit(key: string, limit: number, windowMs: number): Promise<RateDecision> {
     const now = this.now();
-    const recent = (this.hits.get(key) ?? []).filter((t) => t > now - windowMs);
-    if (++this.sweeps % 10_000 === 0) this.sweep(now, windowMs);
+    if (++this.sweeps % this.sweepEvery === 0) this.sweep(now);
+    const recent = this.recent(key, now, windowMs);
     if (recent.length < limit) {
       recent.push(now);
-      this.hits.set(key, recent);
+      this.hits.set(key, { times: recent, windowMs });
       return { allowed: true, retryAfterMs: 0 };
     }
-    this.hits.set(key, recent);
+    this.hits.set(key, { times: recent, windowMs });
     return { allowed: false, retryAfterMs: recent[0] + windowMs - now };
   }
 
   async peek(key: string, limit: number, windowMs: number): Promise<RateDecision> {
     const now = this.now();
-    const recent = (this.hits.get(key) ?? []).filter((t) => t > now - windowMs);
+    const recent = this.recent(key, now, windowMs);
     return recent.length < limit
       ? { allowed: true, retryAfterMs: 0 }
       : { allowed: false, retryAfterMs: recent[0] + windowMs - now };
   }
 
-  /** Forgets idle keys now and then, so memory doesn't grow with every IP ever seen. */
-  private sweep(now: number, windowMs: number) {
-    for (const [key, times] of this.hits) if ((times.at(-1) ?? 0) <= now - windowMs) this.hits.delete(key);
+  /** How many keys are kept, for tests. */
+  get size() {
+    return this.hits.size;
+  }
+
+  private recent(key: string, now: number, windowMs: number): number[] {
+    return (this.hits.get(key)?.times ?? []).filter((t) => t > now - windowMs);
+  }
+
+  /** Forgets keys idle for their own window now and then, so memory doesn't grow with every IP ever seen. */
+  private sweep(now: number) {
+    for (const [key, { times, windowMs }] of this.hits) {
+      if ((times.at(-1) ?? 0) <= now - windowMs) this.hits.delete(key);
+    }
   }
 }
 
