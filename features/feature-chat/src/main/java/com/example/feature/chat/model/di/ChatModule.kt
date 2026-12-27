@@ -42,6 +42,8 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
+import com.example.feature.chat.api.JoinedChatRooms
+import com.example.feature.chat.module.local.RoomJoinedChatRooms
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -51,6 +53,9 @@ abstract class ChatModule {
 
     @Binds
     abstract fun bindSyncHandler(impl: ChatRepositoryImpl): ChatSyncHandler
+
+    @Binds
+    abstract fun bindJoinedRooms(impl: RoomJoinedChatRooms): JoinedChatRooms
 
     @Binds
     abstract fun bindForegroundMonitor(impl: ProcessForegroundMonitor): AppForegroundMonitor

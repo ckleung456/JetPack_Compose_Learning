@@ -9,7 +9,6 @@ import com.example.feature.auth.R
 import com.example.feature.auth.model.domain.AuthValidation
 import com.example.feature.auth.model.domain.RegisterAction
 import com.example.feature.auth.ui.register.RegisterViewModel
-import com.example.feature.auth.usecase.CheckRegisterFormUseCase
 import com.example.presentation.model.UiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,7 +44,6 @@ class RegisterViewModelTest {
         return RegisterViewModel(
             handle,
             graph.register(),
-            CheckRegisterFormUseCase(),
             graph.enrollmentFlow()
         )
     }

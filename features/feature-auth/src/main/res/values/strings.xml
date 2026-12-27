@@ -18,6 +18,7 @@
     <string name="auth_error_password_empty">Enter your password</string>
     <string name="auth_error_password_short">Use at least %1$d characters</string>
     <string name="auth_error_display_name">Enter a name of 1 to %1$d characters</string>
+    <string name="auth_error_wrong_password">That isn\'t your current password</string>
     <string name="auth_error_invalid_credentials">Wrong email or password</string>
     <string name="auth_error_email_taken">An account with this email already exists</string>
     <string name="auth_error_rate_limited">Too many attempts. Try again in %1$d seconds.</string>
@@ -70,6 +71,17 @@
     <string name="settings_confirm_sign_out_everywhere">Every device signed in to this account is signed out, and fingerprint sign-in is turned off.</string>
     <string name="settings_confirm_local_title">Stop using the server?</string>
     <string name="settings_confirm_local_message">This signs you out on this device and clears chat here. Chat then works without the server, under a local name.</string>
+    <string name="settings_change_password">Change password</string>
+    <string name="settings_change_password_message">Every other device signed in to this account is signed out.</string>
+    <string name="settings_current_password">Current password</string>
+    <string name="settings_new_password">New password (at least 8 characters)</string>
+    <string name="settings_change_password_confirm">Change</string>
+    <string name="settings_password_changed">Password changed. Your other devices were signed out.</string>
+    <string name="settings_password_changed_biometric_off">Password changed. Your other devices were signed out. Fingerprint sign-in is off until your next password sign in.</string>
+    <string name="settings_delete_account">Delete account</string>
+    <string name="settings_delete_account_title">Delete your account?</string>
+    <string name="settings_delete_account_message">This can\'t be undone. Every device is signed out and your email can be used for a new account. Messages you sent stay in their rooms under your name, marked \"Deleted user\".</string>
+    <string name="settings_delete_account_confirm">Delete</string>
     <string name="settings_continue">Continue</string>
     <string name="settings_cancel">Cancel</string>
 

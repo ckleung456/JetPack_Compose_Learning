@@ -142,4 +142,19 @@ class AuthUseCasesTest {
             SetBiometricSignInUseCase(graph.biometrics)(true).toList()
             assertTrue(graph.offerRule.shouldOffer("sam@example.test"))
         }
+
+    @Test
+    fun `the sign-in form can be sent once both fields are filled`() {
+        assertTrue(AuthValidation.canSubmitLogin(email = "sam@example.test", password = "x"))
+        assertFalse(AuthValidation.canSubmitLogin(email = "  ", password = "secret password"))
+        assertFalse(AuthValidation.canSubmitLogin(email = "sam@example.test", password = ""))
+    }
+
+    @Test
+    fun `the registration form can be sent once every field is filled`() {
+        assertTrue(AuthValidation.canSubmitRegister(displayName = "Sam", email = "sam@example.test", password = "x"))
+        assertFalse(AuthValidation.canSubmitRegister(displayName = " ", email = "sam@example.test", password = "x"))
+        assertFalse(AuthValidation.canSubmitRegister(displayName = "Sam", email = "", password = "x"))
+        assertFalse(AuthValidation.canSubmitRegister(displayName = "Sam", email = "sam@example.test", password = ""))
+    }
 }

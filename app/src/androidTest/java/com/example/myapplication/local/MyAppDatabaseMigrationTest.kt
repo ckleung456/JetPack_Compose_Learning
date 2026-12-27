@@ -117,6 +117,25 @@ class MyAppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate6To7_keepsMessagesUnlabelled() {
+        helper.createDatabase(DB, 6).use { db ->
+            db.execSQL(
+                "INSERT INTO chat_messages (id, roomId, senderId, senderName, text, sentAt, isMine, status, seq) " +
+                    "VALUES ('m1', 'hiking', 'u1', 'Alice', 'hi', 1, 0, 'SENT', 3)"
+            )
+        }
+
+        // Validates the migrated schema against the exported 7.json.
+        val db = helper.runMigrationsAndValidate(DB, 7, true, MyAppDatabase.MIGRATION_6_7)
+
+        db.query("SELECT senderName, senderDeleted FROM chat_messages").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("Alice", cursor.getString(0))
+            assertEquals(0, cursor.getInt(1))
+        }
+    }
+
     private companion object {
         const val DB = "migration-test"
     }

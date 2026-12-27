@@ -4,7 +4,7 @@ import { toPublicUser } from "../../auth/tokens.js";
 import { LIMITS_RATE } from "../../ratelimit/index.js";
 import { uuidv7 } from "../../util/ids.js";
 import { AppError, unauthorized } from "../../util/errors.js";
-import { enforceLimit, type AppDeps, type RequireAuth } from "../app.js";
+import { checkPassword, enforceLimit, type AppDeps, type RequireAuth } from "../app.js";
 import { cleanDisplayName, deviceIdSchema, displayNameSchema, emailSchema, normalizeEmail, passwordSchema } from "./validation.js";
 
 interface RegisterBody {
@@ -113,9 +113,7 @@ export const authRoutes =
 
         const user = await deps.stores.users.findByEmail(email);
         // Same work and the same answer whether the email is unknown or the password is wrong.
-        const ok = user
-          ? await deps.passwords.verify(request.body.password, user.passwordHash)
-          : await deps.passwords.verifyDummy(request.body.password);
+        const ok = await checkPassword(deps, email, request.body.password, user);
         if (!user || !ok) throw unauthorized("invalid_credentials", "wrong email or password");
         return deps.tokens.issue(user, request.body.deviceId);
       }
@@ -167,6 +165,46 @@ export const authRoutes =
       deps.hub.closeUser(userId);
       return reply.code(204).send();
     });
+
+    /**
+     * Changes the password. Every other device is signed out (sessions, already issued access tokens, push
+     * registrations, sockets); this one gets new tokens in the answer. A wrong current password answers 403, not 401,
+     * so the app doesn't take it for an expired session. Wrong passwords count against the account like logins.
+     */
+    app.post<{ Body: { currentPassword: string; newPassword: string; deviceId: string } }>(
+      "/password",
+      {
+        preHandler: requireAuth,
+        schema: {
+          body: {
+            type: "object",
+            required: ["currentPassword", "newPassword", "deviceId"],
+            properties: {
+              currentPassword: { type: "string", maxLength: 128 },
+              newPassword: passwordSchema,
+              deviceId: deviceIdSchema,
+            },
+          },
+        },
+      },
+      async (request) => {
+        const { userId, sid } = request.auth!;
+        const user = await deps.stores.users.findById(userId);
+        if (!user) throw unauthorized("invalid_token");
+        if (!(await checkPassword(deps, user.email, request.body.currentPassword, user))) {
+          throw new AppError(403, "wrong_password", "the current password is wrong");
+        }
+        await deps.stores.users.updatePassword(userId, await deps.passwords.hash(request.body.newPassword));
+        await deps.tokens.revokeAll(userId);
+        const { deviceId } = request.body;
+        const others = (await deps.stores.devices.forUsers([userId])).filter((d) => d.deviceId !== deviceId);
+        await Promise.all(others.map((d) => deps.stores.devices.removeDevice(userId, d.deviceId)));
+        deps.hub.closeUserExcept(userId, sid);
+        // Re-read: revokeAll bumped the token version, which the new access token must carry.
+        const updated = await deps.stores.users.findById(userId);
+        return deps.tokens.issue(updated!, deviceId);
+      }
+    );
 
     // Exposed for symmetry with /v1/me; handy right after a refresh.
     app.get("/session", { preHandler: requireAuth }, async (request) => {

@@ -51,6 +51,8 @@ data class ChatMessageEntity(
      * the message is still being sent, and for messages stored before the server numbered them.
      */
     val seq: Long? = null,
+    /** The sender's account was deleted: the message keeps [senderName] and is shown with "Deleted user". */
+    @ColumnInfo(defaultValue = "0") val senderDeleted: Boolean = false,
 )
 
 data class ChatRoomWithUnread(

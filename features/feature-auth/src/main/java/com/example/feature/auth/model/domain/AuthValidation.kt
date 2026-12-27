@@ -1,6 +1,7 @@
 package com.example.feature.auth.model.domain
 
 import com.example.auth.model.AuthField
+import com.example.domain.Names
 
 /** Client-side checks, matching the server's (server/chat-relay/src/http/routes/validation.ts). */
 object AuthValidation {
@@ -19,10 +20,19 @@ object AuthValidation {
     fun isValidPassword(password: String) =
         password.length in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH
 
-    fun cleanDisplayName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
+    /** The server's rule ([Names.clean]): invisible characters out, whitespace collapsed, trimmed. Emoji stay. */
+    fun cleanDisplayName(raw: String): String = Names.clean(raw)
 
     fun isValidDisplayName(name: String) =
         name.isNotEmpty() && name.length <= MAX_DISPLAY_NAME_LENGTH
+
+    /** Whether the sign-in form can be sent: both fields filled. The fields are checked when it is. */
+    fun canSubmitLogin(email: String, password: String): Boolean =
+        email.isNotBlank() && password.isNotEmpty()
+
+    /** Whether the registration form can be sent: every field filled. The fields are checked when it is. */
+    fun canSubmitRegister(displayName: String, email: String, password: String): Boolean =
+        displayName.isNotBlank() && email.isNotBlank() && password.isNotEmpty()
 
     /** The first field that is invalid for registration, or null. */
     fun firstInvalid(email: String, password: String, displayName: String): AuthField? = when {

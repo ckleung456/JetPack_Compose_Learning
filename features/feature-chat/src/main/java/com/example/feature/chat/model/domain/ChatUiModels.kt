@@ -48,6 +48,8 @@ data class ChatMessageUi(
     val status: MessageStatus,
     val timeLabel: String,
     val showSender: Boolean,
+    /** Show "Deleted user" with the sender's name. */
+    val senderDeleted: Boolean = false,
 )
 
 fun ChatRoom.toUi(now: Long) = ChatRoomUi(
@@ -74,6 +76,7 @@ fun List<ChatMessage>.toUi(now: Long): List<ChatMessageUi> = mapIndexed { index,
         status = message.status,
         timeLabel = formatTime(message.sentAt, now),
         showSender = !message.isMine && (previous == null || previous.senderId != message.senderId),
+        senderDeleted = message.senderDeleted,
     )
 }
 
@@ -103,6 +106,8 @@ fun ChatError.toUiText(): UiText = when (this) {
     ChatError.InvalidDisplayName -> UiText.StringResource(R.string.chat_error_invalid_name)
     ChatError.RoomNotFound -> UiText.StringResource(R.string.chat_room_not_found)
     ChatError.NotJoined -> UiText.StringResource(R.string.chat_error_not_joined)
+    is ChatError.TooManyNewRooms -> UiText.StringResource(R.string.chat_error_too_many_new_rooms)
+    ChatError.TooManyRooms -> UiText.StringResource(R.string.chat_error_too_many_rooms)
 }
 
 /**

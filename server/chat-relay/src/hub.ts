@@ -1,10 +1,11 @@
 import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
 import { MemoryMembers, type MemberCache } from "./members/index.js";
-import { LIMITS, PROTOCOL_VERSION, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
+import { LIMITS, PROTOCOL_VERSION, cleanName, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
 import { SILENT_PUSH_PROVIDERS, type PushSender } from "./push.js";
 import { LIMITS_RATE, type RateLimiter } from "./ratelimit/index.js";
 import type { SeqService } from "./seq/index.js";
 import type { ChatStore, DeviceStore, RoomCursor } from "./store/types.js";
+import type { RoomDto } from "./protocol.js";
 
 /** One app connection, independent of the WebSocket library so the hub can be tested directly. */
 export interface Connection {
@@ -45,6 +46,18 @@ export interface HubOptions {
   pushCoalesceMs?: number;
   now?: () => number;
 }
+
+/**
+ * A room couldn't be joined or created: [code] "rate_limited" when the user made too many rooms this hour (retry after
+ * [retryAfterMs]), "too_many_rooms" when they are in LIMITS.membershipsPerUser rooms already.
+ */
+export class RoomLimitError extends Error {
+  constructor(readonly code: "rate_limited" | "too_many_rooms", readonly retryAfterMs = 0) {
+    super(code);
+  }
+}
+
+const HOUR_MS = 60 * 60_000;
 
 /** WebSocket close code the app treats as "access token expired or revoked: refresh, then reconnect". */
 export const CLOSE_UNAUTHORIZED = 4401;
@@ -126,15 +139,59 @@ export class Hub {
   }
 
   /**
+   * Closes the user's sockets except those of session [keepSid] (a password change: the other devices are signed out;
+   * this one keeps its socket until its access token expires, then reconnects with the new tokens it was given).
+   */
+  closeUserExcept(userId: string, keepSid: string): void {
+    for (const conn of [...(this.online.get(userId) ?? [])]) {
+      if (conn.auth?.sid !== keepSid) conn.close(CLOSE_UNAUTHORIZED, "signed out");
+    }
+  }
+
+  /**
    * Makes [userId] a member of the room, creating it if needed; returns the room as stored. Joining a room one is in
    * changes nothing. Used by the socket's `join` and by `PUT /v1/rooms/:roomId/membership`.
    */
   async joinRoom(userId: string, room: { roomId: string; roomName: string }): Promise<{ roomId: string; roomName: string }> {
+    await this.admit(userId, room.roomId);
     const now = this.now();
     await this.store.ensureRoom({ roomId: room.roomId, roomName: cleanRoomName(room.roomName) }, now, userId);
     await this.store.addMember(userId, room.roomId, now);
     await this.members.added(userId, [room.roomId]);
     return (await this.store.getRoom(room.roomId))!;
+  }
+
+  /**
+   * Throws [RoomLimitError] unless [userId] may be in [roomId]: they are in it already or below the membership cap,
+   * and the room exists or they may create one more this hour. Joining an existing room never counts as creating.
+   */
+  private async admit(userId: string, roomId: string): Promise<void> {
+    // A member: the room exists and nothing changes (the common case, one query on every send).
+    if (await this.store.isMember(userId, roomId)) return;
+    if ((await this.store.membershipCount(userId)) >= LIMITS.membershipsPerUser) throw new RoomLimitError("too_many_rooms");
+    if (await this.store.getRoom(roomId)) return;
+    const decision = await this.limiter.hit(`rooms:create:${userId}`, LIMITS_RATE.roomCreatesPerHour, HOUR_MS);
+    if (!decision.allowed) throw new RoomLimitError("rate_limited", decision.retryAfterMs);
+  }
+
+  /**
+   * The rooms of a hello this user may be in: every room that exists, and new ones while the hourly creation limit
+   * allows. The rest are left out (the app's next join or send of them gets the limit error). A hello lists at most
+   * LIMITS.roomsPerHello rooms and replaces the memberships, so it can't pass the membership cap.
+   */
+  private async admitHello(userId: string, rooms: RoomDto[]): Promise<RoomDto[]> {
+    const existing = await this.store.existingRooms(rooms.map((r) => r.roomId));
+    const admitted: RoomDto[] = [];
+    let mayCreate = true;
+    for (const room of rooms) {
+      if (existing.has(room.roomId)) {
+        admitted.push(room);
+      } else if (mayCreate) {
+        mayCreate = (await this.limiter.hit(`rooms:create:${userId}`, LIMITS_RATE.roomCreatesPerHour, HOUR_MS)).allowed;
+        if (mayCreate) admitted.push(room);
+      }
+    }
+    return admitted;
   }
 
   /**
@@ -144,6 +201,33 @@ export class Hub {
   async leaveRoom(userId: string, roomId: string): Promise<void> {
     await this.store.removeMember(userId, roomId);
     await this.members.removed(userId, [roomId]);
+  }
+
+  /** Marks [messages] whose sender's account was deleted (senderDeleted), so the app can label them. */
+  private async labelDeletedSenders(messages: MsgFrame[]): Promise<void> {
+    if (messages.length === 0) return;
+    const deleted = await this.store.deletedAmong([...new Set(messages.map((m) => m.senderId))]);
+    for (const m of messages) if (deleted.has(m.senderId)) m.senderDeleted = true;
+  }
+
+  /**
+   * Account [userId] was deleted (its memberships already removed, [roomIds] being the rooms it was in): its sockets
+   * close, and the members of those rooms who are connected now are told, so they label its messages "Deleted user"
+   * at once. Members who are offline learn it from their next sync of the room (sync_done deletedSenders).
+   */
+  async userDeleted(userId: string, roomIds: string[]): Promise<void> {
+    await this.members.removed(userId, roomIds);
+    this.closeUser(userId);
+    const told = new Set<Connection>();
+    for (const roomId of roomIds) {
+      for (const member of await this.members.members(roomId)) {
+        for (const conn of this.online.get(member) ?? []) {
+          if (told.has(conn)) continue;
+          told.add(conn);
+          conn.send({ type: "user_deleted", userId });
+        }
+      }
+    }
   }
 
   /** Resolves once the pushes queued so far are sent (shutdown, tests). */
@@ -172,6 +256,19 @@ export class Hub {
     try {
       await this.handle(conn, frame);
     } catch (e) {
+      if (e instanceof RoomLimitError) {
+        // An answer, not a failure: the app shows why the room couldn't be joined, created or sent to.
+        const reqId = "reqId" in frame && typeof frame.reqId === "string" ? frame.reqId : undefined;
+        const id = frame.type === "send" ? frame.id : undefined;
+        conn.send({
+          type: "error",
+          code: e.code,
+          ...(reqId ? { reqId } : {}),
+          ...(id ? { id } : {}),
+          ...(e.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}),
+        });
+        return;
+      }
       // Tell the app, so a request fails now instead of timing out and a message can be offered for resend.
       const reqId = "reqId" in frame && typeof frame.reqId === "string" ? frame.reqId : undefined;
       const id = frame.type === "send" ? frame.id : undefined;
@@ -201,7 +298,8 @@ export class Hub {
         }
         conn.v = frame.v ?? 1;
         conn.deviceId = frame.deviceId ?? undefined;
-        const change = await this.store.setMemberships(conn.userId!, frame.rooms, now);
+        const rooms = await this.admitHello(conn.userId!, frame.rooms);
+        const change = await this.store.setMemberships(conn.userId!, rooms, now);
         await this.members.added(conn.userId!, change.added);
         await this.members.removed(conn.userId!, change.removed);
         // Tells a v4 app it may wait for answers to join and leave. Older apps get nothing new.
@@ -230,6 +328,7 @@ export class Hub {
         const room = { roomId: frame.roomId, roomName: cleanRoomName(frame.roomName) };
         // A retry of our own create whose reply was lost counts as created, so the app doesn't offer to "join" the
         // room this user just made. Creating someone else's room name still answers created: false.
+        if (!(await this.store.getRoom(room.roomId))) await this.admit(conn.userId!, room.roomId);
         const created =
           (await this.store.ensureRoom(room, now, conn.userId)) ||
           (await this.store.roomCreatedBy(room.roomId)) === conn.userId;
@@ -248,6 +347,7 @@ export class Hub {
         const messages = (await this.store.isMember(conn.userId!, frame.roomId))
           ? await this.store.messagesBefore(frame.roomId, frame.beforeSeq, limit + 1)
           : [];
+        await this.labelDeletedSenders(messages);
         conn.send({
           type: "history_result",
           reqId: frame.reqId,
@@ -279,15 +379,20 @@ export class Hub {
         ? { roomId: cursor.roomId, sinceSeq: c.sinceSeq }
         : { roomId: cursor.roomId, since: Number(c.since) };
     });
-    for (const room of await this.store.syncRooms(conn.userId!, cursors, LIMITS.syncMessagesPerRoom)) {
+    const synced = await this.store.syncRooms(conn.userId!, cursors, LIMITS.syncMessagesPerRoom);
+    await this.labelDeletedSenders(synced.flatMap((room) => room.messages));
+    const deletedSenders = await this.store.deletedSendersIn(synced.map((room) => room.roomId));
+    for (const room of synced) {
       for (const m of room.messages) conn.send(m);
       if ((conn.v ?? 1) < V3) continue;
+      const deleted = deletedSenders.get(room.roomId);
       conn.send({
         type: "sync_done",
         roomId: room.roomId,
         upToSeq: Math.max(room.lastSeq, room.messages.at(-1)?.seq ?? 0),
         truncated: room.truncated,
         ...(room.truncated ? { oldestSeq: room.messages[0].seq } : {}),
+        ...(deleted ? { deletedSenders: deleted } : {}),
       });
     }
   }
@@ -312,6 +417,8 @@ export class Hub {
       }
     }
 
+    // Sending to a room implies joining it, and to a new room creating it: the same limits as a join.
+    await this.admit(userId, room.roomId);
     const now = this.now();
     await this.store.ensureRoom(room, now, userId);
     // Sending to a room implies being in it (e.g. joined while offline before the hello arrived).
@@ -339,7 +446,7 @@ export class Hub {
         roomName,
         senderId: userId,
         // An account's name, or (anonymous mode) what the app says.
-        senderName: (conn.auth?.displayName ?? frame.senderName).slice(0, LIMITS.senderNameLength),
+        senderName: (conn.auth?.displayName ?? (cleanName(frame.senderName) || "?")).slice(0, LIMITS.senderNameLength),
         text: frame.text,
         // Server time, strictly increasing, for display and v1 sync cursors.
         sentAt: (this.lastSentAt = Math.max(this.now(), this.lastSentAt + 1)),

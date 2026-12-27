@@ -60,6 +60,8 @@ export interface MsgFrame {
   sentAt: number;
   /** Position in the room, strictly increasing (may skip). Orders messages and is the v2 sync cursor. */
   seq: number;
+  /** The sender's account was deleted since (sync and history only; the app labels it "Deleted user"). */
+  senderDeleted?: true;
 }
 
 export type ServerFrame =
@@ -73,7 +75,9 @@ export type ServerFrame =
   | { type: "error"; reqId?: string; id?: string; code: string; message?: string; retryAfterMs?: number }
   | SyncDoneFrame
   | { type: "history_result"; reqId: string; roomId: string; messages: MsgFrame[]; hasMore: boolean }
-  | { type: "room_hint"; roomId: string; seq: number };
+  | { type: "room_hint"; roomId: string; seq: number }
+  /** Account [userId] was deleted: label the messages it sent "Deleted user". Sent to its rooms' connected members. */
+  | { type: "user_deleted"; userId: string };
 
 /**
  * Ends one room of a sync. [upToSeq]: the room is complete up to here for this connection (also when no messages
@@ -86,6 +90,8 @@ export interface SyncDoneFrame {
   upToSeq: number;
   truncated: boolean;
   oldestSeq?: number;
+  /** Accounts that were in the room and have been deleted, so an app that missed user_deleted labels its copies. */
+  deletedSenders?: string[];
 }
 
 export const LIMITS = {
@@ -94,18 +100,44 @@ export const LIMITS = {
   senderNameLength: 24,
   textLength: 4000,
   roomsPerHello: 500,
+  /** Rooms one user can be in at once (the same as a hello can list). */
+  membershipsPerUser: 500,
   searchResults: 20,
   syncMessagesPerRoom: 200,
   historyMessages: 100,
 } as const;
 
-/** Same rule as the app's RoomNames: trimmed, whitespace collapsed, lowercased. */
+/**
+ * Invisible characters taken out of names (rooms and people), so two names that look the same are the same:
+ * control characters, text-direction overrides and marks (they can make a name display backwards), zero-width space,
+ * word joiner and invisible operators, soft hyphen, BOM, and other format characters with no visible use in a name.
+ *
+ * Kept on purpose, because emoji and some scripts need them: the zero-width joiner U+200D (👨‍👩‍👧, 🏳️‍🌈), the
+ * non-joiner U+200C (Persian, Indic scripts), variation selectors (❤️), skin tones, and tag characters U+E0020-E007F
+ * (subdivision flags such as 🏴󠁧󠁢󠁥󠁮󠁧󠁿).
+ *
+ * The app's RoomNames has the same rule; test/fixtures/names.json runs against both.
+ */
+const INVISIBLE =
+  /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]/g;
+/**
+ * Whitespace, spelled out rather than \s: the app (Kotlin/Java regex) and the server must agree on it exactly, and
+ * their \s differ. Tab, line breaks, the Unicode spaces (no-break, en/em, ideographic...) and line/paragraph separators.
+ */
+const WHITESPACE = /[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
+
+/** A name as shown: invisible characters removed, whitespace runs made one space, trimmed. */
+export function cleanName(name: string): string {
+  return name.replace(INVISIBLE, "").replace(WHITESPACE, " ").trim();
+}
+
+/** Same rule as the app's RoomNames: the cleaned name, lowercased. */
 export function toRoomId(name: string): string {
   return cleanRoomName(name).toLowerCase();
 }
 
 export function cleanRoomName(name: string): string {
-  return name.trim().replace(/\s+/g, " ");
+  return cleanName(name);
 }
 
 const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;

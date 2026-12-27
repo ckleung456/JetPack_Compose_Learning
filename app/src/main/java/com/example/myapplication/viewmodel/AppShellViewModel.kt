@@ -1,43 +1,47 @@
 package com.example.myapplication.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.navigation3.runtime.NavKey
 import com.example.domain.assistant.AppDestination
-import com.example.feature.chat.api.ChatRoute
+import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.myapplication.model.domain.OpenChatRoomError
+import com.example.myapplication.model.domain.OpenRoomInput
+import com.example.myapplication.model.domain.ShellNavigationStep
+import com.example.myapplication.usecase.OpenChatRoomUseCase
 import com.example.shared.lib.assistant.AssistantCommandBus
 import com.example.shared.lib.assistant.NavigationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** One change to the current tab's back stack, run by the app shell's navigator. */
-sealed interface ShellNavigationStep {
-    data class Navigate(val route: NavKey) : ShellNavigationStep
-    data object Back : ShellNavigationStep
-}
-
-/**
- * State and navigation requests for the app shell (bottom navigation, floating buttons):
- * - forwards the assistant's navigation requests, and tells it which tab is showing;
- * - turns deep links (a tapped chat notification) into back-stack steps.
- */
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
-    private val bus: AssistantCommandBus
+    private val bus: AssistantCommandBus,
+    private val openChatRoomUseCase: OpenChatRoomUseCase,
 ) : ViewModel() {
+    companion object {
+        private const val TAG = "AppShellViewModel"
+    }
+
     val navigationRequests: Flow<NavigationRequest> = bus.navigationRequests
 
-    /**
-     * Steps for each deep link, in order. Buffered, so a link that arrives before the UI collects (the intent that
-     * started the activity) is kept until it does.
-     */
     private val _deepLinkSteps = Channel<List<ShellNavigationStep>>(Channel.BUFFERED)
     val deepLinkSteps: Flow<List<ShellNavigationStep>> = _deepLinkSteps.receiveAsFlow()
 
-    /** The screen on top of the current tab, as last reported by the shell; null before the UI starts. */
     private var currentRoute: NavKey? = null
+
+    private val openedRooms = Channel<String?>(Channel.UNLIMITED)
+
+    init {
+        viewModelScope.launch {
+            for (roomId in openedRooms) openRoom(roomId)
+        }
+    }
 
     fun onTabChanged(destination: AppDestination?) = bus.setCurrentDestination(destination)
 
@@ -45,25 +49,29 @@ class AppShellViewModel @Inject constructor(
         currentRoute = route
     }
 
-    /**
-     * A chat notification was tapped: open that room, with the room list beneath it so Back leads there.
-     *
-     * - Already showing that room: nothing to do.
-     * - Showing another room: replace it, so rooms don't pile up.
-     * - Showing the room list: open the room on top.
-     * - Anywhere else: open the room list, then the room.
-     */
     fun onChatNotificationOpened(roomId: String?) {
-        if (roomId.isNullOrBlank()) return
-        val target = ChatRoute.Room(roomId)
-        val steps = when (currentRoute) {
-            target -> return
-            is ChatRoute.Room -> listOf(ShellNavigationStep.Back, ShellNavigationStep.Navigate(target))
-            ChatRoute.Rooms -> listOf(ShellNavigationStep.Navigate(target))
-            else -> listOf(ShellNavigationStep.Navigate(ChatRoute.Rooms), ShellNavigationStep.Navigate(target))
+        openedRooms.trySend(roomId)
+    }
+
+    private suspend fun openRoom(roomId: String?) {
+        openChatRoomUseCase(input = OpenRoomInput(roomId, currentRoute)).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit
+                is UseCaseOutputWithStatus.Success -> {
+                    val (target, steps) = output.result
+                    if (steps.isEmpty()) return@collect // that room is already showing
+                    currentRoute = target
+                    _deepLinkSteps.trySend(steps)
+                }
+
+                is UseCaseOutputWithStatus.Failed -> when (output.error) {
+                    OpenChatRoomError.NotTheUsersRoom -> Unit // the link just opens the app
+                    else -> Log.w(
+                        TAG,
+                        "Couldn't open a chat room from a notification: ${output.error}"
+                    )
+                }
+            }
         }
-        // Assume the steps will run, so a second link that arrives before the shell reports back builds on them.
-        currentRoute = target
-        _deepLinkSteps.trySend(steps)
     }
 }

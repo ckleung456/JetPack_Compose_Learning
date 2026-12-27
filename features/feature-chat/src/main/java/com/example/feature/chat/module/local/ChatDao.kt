@@ -70,6 +70,10 @@ interface ChatDao {
     )
     fun observeMessages(roomId: String, limit: Int): Flow<List<ChatMessageEntity>>
 
+    /** The accounts [senderIds] were deleted: label every message they sent. */
+    @Query("UPDATE chat_messages SET senderDeleted = 1 WHERE senderId IN (:senderIds) AND senderDeleted = 0")
+    suspend fun markSendersDeleted(senderIds: List<String>)
+
     @Query("SELECT * FROM chat_messages WHERE id = :id")
     suspend fun getMessage(id: String): ChatMessageEntity?
 

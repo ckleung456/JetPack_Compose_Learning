@@ -57,6 +57,10 @@ export interface ChatStore {
   /** Replaces the user's memberships with exactly [rooms] (the app's own list is the truth). */
   setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<MembershipChange>;
   isMember(userId: string, roomId: string): Promise<boolean>;
+  /** How many rooms the user is in. */
+  membershipCount(userId: string): Promise<number>;
+  /** Which of [roomIds] exist. */
+  existingRooms(roomIds: string[]): Promise<Set<string>>;
   members(roomId: string): Promise<string[]>;
   /** The highest persisted sequence number in the room (0 if none); seeds the sequence counter. */
   lastSeq(roomId: string): Promise<number>;
@@ -72,6 +76,10 @@ export interface ChatStore {
   syncRooms(userId: string, cursors: RoomCursor[], limit: number): Promise<RoomSync[]>;
   /** Messages before [beforeSeq], oldest first: the newest [limit] of them. */
   messagesBefore(roomId: string, beforeSeq: number, limit: number): Promise<MsgFrame[]>;
+  /** Which of [userIds] belong to deleted accounts. */
+  deletedAmong(userIds: string[]): Promise<Set<string>>;
+  /** Per room of [roomIds], the deleted accounts that were in it when they were deleted (rooms with none left out). */
+  deletedSendersIn(roomIds: string[]): Promise<Map<string, string[]>>;
 }
 
 export type CreateUserResult = "created" | "email_taken";
@@ -83,6 +91,13 @@ export interface UserStore {
   updateDisplayName(id: string, displayName: string): Promise<User | undefined>;
   /** Increments and returns the user's token version. */
   bumpTokenVersion(id: string): Promise<number>;
+  updatePassword(id: string, passwordHash: string): Promise<void>;
+  /**
+   * Deletes the account: the user, its email (free to register again), push registrations and room memberships.
+   * Its messages stay; the account is remembered as deleted (ChatStore.deletedAmong / deletedSendersIn) so they can
+   * be labelled. Returns the rooms it was in.
+   */
+  deleteUser(id: string, now: number): Promise<string[]>;
 }
 
 export interface DeviceStore {

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.biometric.BiometricChallenge
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.auth.model.domain.AuthValidation
 import com.example.feature.auth.model.domain.BiometricEnrollmentStep
 import com.example.feature.auth.model.domain.BiometricPurpose
 import com.example.feature.auth.model.domain.FormErrors
@@ -15,16 +16,18 @@ import com.example.feature.auth.model.domain.LoginState
 import com.example.feature.auth.model.domain.toFormErrors
 import com.example.feature.auth.ui.common.BiometricEnrollmentFlow
 import com.example.feature.auth.usecase.BiometricSignInUseCase
-import com.example.feature.auth.usecase.CheckLoginFormUseCase
 import com.example.feature.auth.usecase.LoginUseCase
 import com.example.feature.auth.usecase.ObserveBiometricSignInUseCase
 import com.example.feature.auth.usecase.PrepareBiometricSignInUseCase
 import com.example.presentation.biometric.BiometricPromptResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,7 +37,6 @@ import javax.inject.Inject
 class LoginViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val loginUseCase: LoginUseCase,
-    private val formUseCase: CheckLoginFormUseCase,
     private val enrollment: BiometricEnrollmentFlow,
     private val observeBiometricSignInUseCase: ObserveBiometricSignInUseCase,
     private val prepareBiometricSignInUseCase: PrepareBiometricSignInUseCase,
@@ -49,7 +51,7 @@ class LoginViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         LoginState(email = savedStateHandle[KEY_EMAIL] ?: "").let {
             it.copy(
-                canSubmit = formUseCase(
+                canSubmit = AuthValidation.canSubmitLogin(
                     it.email,
                     it.password
                 )
@@ -69,7 +71,7 @@ class LoginViewModel @Inject constructor(
                 if (output !is UseCaseOutputWithStatus.Success) return@collect
                 val email = output.result
                 _state.update { it.copy(biometricEmail = email) }
-                if (email != null && savedStateHandle.get<Boolean>(KEY_AUTO_PROMPTED) != true) {
+                if (!email.isNullOrBlank() && savedStateHandle.get<Boolean>(KEY_AUTO_PROMPTED) != true) {
                     savedStateHandle[KEY_AUTO_PROMPTED] = true
                     startBiometricSignIn()
                 }
@@ -97,13 +99,16 @@ class LoginViewModel @Inject constructor(
                     )
                 }
 
-            LoginAction.OnTogglePasswordVisibility -> _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+            LoginAction.OnTogglePasswordVisibility -> _state.update {
+                it.copy(isPasswordVisible = !it.isPasswordVisible)
+            }
+
             LoginAction.OnSubmit -> submit()
-            LoginAction.OnRegisterClick -> send(LoginEvent.NavigateToRegister)
+            LoginAction.OnRegisterClick -> send(event = LoginEvent.NavigateToRegister)
             LoginAction.OnBiometricSignInClick -> startBiometricSignIn()
             LoginAction.OnEnableBiometricClick -> step { enrollment.accept() }
             LoginAction.OnDeclineBiometricClick -> step { enrollment.decline() }
-            is LoginAction.OnBiometricResult -> onBiometricResult(action.result)
+            is LoginAction.OnBiometricResult -> onBiometricResult(result = action.result)
         }
     }
 
@@ -111,7 +116,7 @@ class LoginViewModel @Inject constructor(
         _state.update { current ->
             transform(current).let {
                 it.copy(
-                    canSubmit = !it.isSubmitting && formUseCase(it.email, it.password)
+                    canSubmit = !it.isSubmitting && AuthValidation.canSubmitLogin(it.email, it.password)
                 )
             }
         }
@@ -132,12 +137,10 @@ class LoginViewModel @Inject constructor(
                         errors = FormErrors()
                     )
 
-                    is UseCaseOutputWithStatus.Success -> handle(
-                        step = enrollment.start(
-                            staged = output.result,
-                            password = current.password
-                        )
-                    )
+                    is UseCaseOutputWithStatus.Success -> enrollment.start(
+                        staged = output.result,
+                        password = current.password
+                    ).collect { step -> handle(step) }
 
                     is UseCaseOutputWithStatus.Failed -> setSubmitting(
                         submitting = false,
@@ -210,9 +213,9 @@ class LoginViewModel @Inject constructor(
         }
     }
 
-    private fun step(next: suspend () -> BiometricEnrollmentStep) {
+    private fun step(next: () -> Flow<BiometricEnrollmentStep>) {
         _state.update { it.copy(isBiometricOfferShown = false) }
-        viewModelScope.launch { handle(step = next()) }
+        next().onEach { step -> handle(step = step) }.launchIn(viewModelScope)
     }
 
     private fun handle(step: BiometricEnrollmentStep) {
@@ -228,6 +231,11 @@ class LoginViewModel @Inject constructor(
                 )
             }
 
+            BiometricEnrollmentStep.Working -> setSubmitting(
+                submitting = true,
+                errors = FormErrors()
+            )
+
             BiometricEnrollmentStep.Done -> Unit
             is BiometricEnrollmentStep.Failed -> setSubmitting(
                 submitting = false,
@@ -240,7 +248,7 @@ class LoginViewModel @Inject constructor(
         it.copy(
             isSubmitting = submitting,
             errors = errors,
-            canSubmit = !submitting && formUseCase(email = it.email, password = it.password)
+            canSubmit = !submitting && AuthValidation.canSubmitLogin(email = it.email, password = it.password)
         )
     }
 

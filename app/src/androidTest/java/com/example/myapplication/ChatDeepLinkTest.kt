@@ -46,7 +46,7 @@ class ChatDeepLinkTest {
 
     private fun <T> withDatabase(block: suspend (MyAppDatabase) -> T): T {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), MyAppDatabase::class.java, AppModule.DB_NAME)
-            .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5, MyAppDatabase.MIGRATION_5_6)
+            .addMigrations(MyAppDatabase.MIGRATION_2_3, MyAppDatabase.MIGRATION_3_4, MyAppDatabase.MIGRATION_4_5, MyAppDatabase.MIGRATION_5_6, MyAppDatabase.MIGRATION_6_7)
             .build()
         return try {
             runBlocking { block(db) }
@@ -86,6 +86,18 @@ class ChatDeepLinkTest {
 
     private fun assertGone(matcher: SemanticsMatcher) = composeRule.waitUntil(timeoutMillis = 10_000) {
         composeRule.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()
+    }
+
+    @Test
+    fun aRoomIdThatIsNotTheUsersOpensTheAppButNotTheRoom() {
+        // Any app can send this intent (the activity is exported for JPush): an unknown room id must not open a room.
+        scenario = ActivityScenario.launch(openRoomIntent("not my room"))
+
+        composeRule.waitForIdle()
+        Thread.sleep(2_000) // the deep link is handled after a database check; give it time to (not) navigate
+        composeRule.waitForIdle()
+        assertGone(hasTestTag(ChatTestTags.roomScreen("not my room")))
+        assertGone(hasTestTag(ChatTestTags.CREATE_ROOM))
     }
 
     @Test

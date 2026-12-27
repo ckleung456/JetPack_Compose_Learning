@@ -2,74 +2,65 @@ package com.example.feature.auth.usecase
 
 import com.example.auth.mode.AppMode
 import com.example.auth.mode.ServerModeRepository
+import com.example.domain.ErrorExcept
 import com.example.domain.assistant.AssistantCommand
 import com.example.domain.assistant.AssistantOutcome
-import com.example.domain.assistant.AssistantOutcomeStatus
-import com.example.domain.assistant.outcome
 import com.example.domain.assistant.success
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.auth.R
 import com.example.feature.auth.api.AuthRequest
 import com.example.feature.auth.api.ServerModeChoice
+import com.example.feature.auth.model.domain.ServerModeChange
 import com.example.feature.auth.model.domain.ServerModeError
-import com.example.shared.lib.awaitOutcome
+import com.example.shared.lib.FlowUseCase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
-/**
- * Runs the assistant's "switch to server / local mode" and words the answer. The command itself is the user's
- * confirmation, so switching to no server signs out without asking again (the answer says so).
- */
 class HandleServerModeCommandUseCase @Inject constructor(
     private val modes: ServerModeRepository,
     private val setServerMode: SetServerModeUseCase,
-) {
-    suspend operator fun invoke(command: AssistantCommand): AssistantOutcome {
-        val request = AuthRequest.from(command) as? AuthRequest.SetServerMode
-            ?: return command.outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
+) : FlowUseCase<AssistantCommand, ServerModeChange, AssistantOutcome>() {
+    companion object {
+        private const val FILTERED = "filtered above"
+    }
+
+    override suspend fun flowWork(input: AssistantCommand): Flow<ServerModeChange> {
+        val request = AuthRequest.from(input) as? AuthRequest.SetServerMode
+            ?: throw ErrorExcept(ServerModeError.NotAServerModeCommand)
         val target = when (request.mode) {
             ServerModeChoice.SERVER -> AppMode.SERVER
             ServerModeChoice.LOCAL -> AppMode.LOCAL
         }
-        if (modes.current() == target) {
-            return command.success(
-                resId = if (target == AppMode.SERVER) {
-                    R.string.assistant_server_mode_already_server
-                } else {
-                    R.string.assistant_server_mode_already_local
-                }
-            )
-        }
-        return when (val output = setServerMode(target).awaitOutcome()) {
-            is UseCaseOutputWithStatus.Success -> command.success(
-                resId = if (target == AppMode.SERVER) {
-                    R.string.assistant_server_mode_server
-                } else {
-                    R.string.assistant_server_mode_local
-                }
-            )
+        if (modes.current() == target) return flowOf(
+            ServerModeChange(command = input, target = target, alreadyActive = true)
+        )
 
-            is UseCaseOutputWithStatus.Failed -> when (val error = output.error) {
-                is ServerModeError.Unreachable ->
-                    command.outcome(
-                        status = AssistantOutcomeStatus.FAILED,
-                        resId = if (error.insecure) {
-                            R.string.assistant_server_mode_insecure
-                        } else {
-                            R.string.assistant_server_mode_unreachable
-                        },
-                        error.serverUrl
+        return setServerMode(target)
+            .filterNot { it is UseCaseOutputWithStatus.Progress }
+            .map { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Success -> ServerModeChange(
+                        command = input, target = output.result, alreadyActive = false
                     )
 
-                else -> command.outcome(
-                    status = AssistantOutcomeStatus.FAILED,
-                    resId = R.string.assistant_server_mode_failed
-                )
+                    is UseCaseOutputWithStatus.Failed -> throw ErrorExcept(output.error)
+                    is UseCaseOutputWithStatus.Progress -> error(FILTERED)
+                }
             }
-
-            is UseCaseOutputWithStatus.Progress -> command.outcome(
-                status = AssistantOutcomeStatus.FAILED,
-                resId = R.string.assistant_server_mode_failed
-            )
-        }
     }
+
+    override suspend fun onSucceedDataHandling(intermediate: ServerModeChange) =
+        UseCaseOutputWithStatus.Success(intermediate.toOutcome())
+
+    private fun ServerModeChange.toOutcome(): AssistantOutcome = command.success(
+        resId = when {
+            alreadyActive && target == AppMode.SERVER -> R.string.assistant_server_mode_already_server
+            alreadyActive -> R.string.assistant_server_mode_already_local
+            target == AppMode.SERVER -> R.string.assistant_server_mode_server
+            else -> R.string.assistant_server_mode_local
+        }
+    )
 }

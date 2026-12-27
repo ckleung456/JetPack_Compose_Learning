@@ -54,11 +54,14 @@ import com.example.feature.video.module.navigation.VideoNavEntries
 import com.example.feature.video.module.navigation.videoRouteTopDestination
 import com.example.feature.video.module.navigation.videoScreensList
 import com.example.myapplication.viewmodel.AppShellViewModel
-import com.example.myapplication.viewmodel.ShellNavigationStep
 import com.example.feature.assistant.navigation.toAppDestination
 import com.example.feature.assistant.navigation.toNavKey
+import com.example.myapplication.model.domain.ShellNavigationStep
 import com.example.shared.lib.ObserveAsEvents
 import com.example.shared.lib.assistant.NavigationRequest
+
+/** Material's standard FloatingActionButton size; the chat button sits one button-plus-gap above the assistant's. */
+private val FAB_SIZE = 56.dp
 
 @Composable
 fun AppFeatureNavigation(
@@ -192,6 +195,3 @@ fun AppFeatureNavigation(
         }
     }
 }
-
-/** Material's standard FloatingActionButton size; the chat button sits one button-plus-gap above the assistant's. */
-private val FAB_SIZE = 56.dp

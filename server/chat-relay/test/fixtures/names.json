@@ -1,0 +1,104 @@
+[
+  {
+    "name": "plain",
+    "input": "Hiking Club",
+    "clean": "Hiking Club",
+    "roomId": "hiking club"
+  },
+  {
+    "name": "whitespace collapsed and trimmed",
+    "input": "  Hiking \t\n  Club  ",
+    "clean": "Hiking Club",
+    "roomId": "hiking club"
+  },
+  {
+    "name": "no-break and ideographic spaces",
+    "input": "Hiking\u00a0Club\u3000Tokyo",
+    "clean": "Hiking Club Tokyo",
+    "roomId": "hiking club tokyo"
+  },
+  {
+    "name": "right-to-left override removed",
+    "input": "admin\u202egnp.exe",
+    "clean": "admingnp.exe",
+    "roomId": "admingnp.exe"
+  },
+  {
+    "name": "direction isolates and marks removed",
+    "input": "\u2066Bob\u2069\u200f",
+    "clean": "Bob",
+    "roomId": "bob"
+  },
+  {
+    "name": "zero-width space and word joiner removed",
+    "input": "Al\u200bice\u2060",
+    "clean": "Alice",
+    "roomId": "alice"
+  },
+  {
+    "name": "soft hyphen and BOM removed",
+    "input": "\ufeffAl\u00adice",
+    "clean": "Alice",
+    "roomId": "alice"
+  },
+  {
+    "name": "control characters removed",
+    "input": "Al\u0007ice\u0000",
+    "clean": "Alice",
+    "roomId": "alice"
+  },
+  {
+    "name": "only invisible characters leaves nothing",
+    "input": "\u200b\u202e\u2060",
+    "clean": "",
+    "roomId": ""
+  },
+  {
+    "name": "emoji kept",
+    "input": "Pizza \ud83c\udf55 Night",
+    "clean": "Pizza \ud83c\udf55 Night",
+    "roomId": "pizza \ud83c\udf55 night"
+  },
+  {
+    "name": "skin tone kept",
+    "input": "\ud83d\udc4b\ud83c\udffd hi",
+    "clean": "\ud83d\udc4b\ud83c\udffd hi",
+    "roomId": "\ud83d\udc4b\ud83c\udffd hi"
+  },
+  {
+    "name": "zero-width joiner family kept",
+    "input": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+    "clean": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+    "roomId": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+  },
+  {
+    "name": "rainbow flag (variation selector + ZWJ) kept",
+    "input": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08 pride",
+    "clean": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08 pride",
+    "roomId": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08 pride"
+  },
+  {
+    "name": "tag-sequence flag kept",
+    "input": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f fans",
+    "clean": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f fans",
+    "roomId": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f fans"
+  },
+  {
+    "name": "heart with variation selector kept",
+    "input": "I \u2764\ufe0f tea",
+    "clean": "I \u2764\ufe0f tea",
+    "roomId": "i \u2764\ufe0f tea"
+  },
+  {
+    "name": "non-joiner kept (Persian)",
+    "input": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+    "clean": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+    "roomId": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+  },
+  {
+    "name": "accents and CJK kept",
+    "input": "Caf\u00e9 \u6771\u4eac",
+    "clean": "Caf\u00e9 \u6771\u4eac",
+    "roomId": "caf\u00e9 \u6771\u4eac"
+  }
+]

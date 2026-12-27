@@ -61,6 +61,7 @@ class CountriesViewModel @Inject constructor(
         private const val ARGUMENT_COUNTRIES = "$TAG.COUNTRIES"
 
         private const val SEARCH_DEBOUNCE_MILLIS = 300L
+
         /** How long an assistant command that needs the list waits for it to load. */
         internal const val ASSISTANT_LOAD_WAIT_MILLIS = 12_000L
     }
@@ -118,6 +119,7 @@ class CountriesViewModel @Inject constructor(
                         is UseCaseOutputWithStatus.Progress -> _uiState.update {
                             UIState.Loading
                         }
+
                         is UseCaseOutputWithStatus.Success -> {
                             savedStateHandle[ARGUMENT_COUNTRIES] = state.result
                             _uiState.update {
@@ -129,6 +131,7 @@ class CountriesViewModel @Inject constructor(
                                 )
                             }
                         }
+
                         is UseCaseOutputWithStatus.Failed -> _uiState.update {
                             state.error.toUiError()
                         }
@@ -192,17 +195,28 @@ class CountriesViewModel @Inject constructor(
     }
 
     private suspend fun runSearch(query: String) {
-        searchCountriesUseCase.invoke(
+        searchCountriesUseCase(
             input = SearchInput(
                 query = query,
-                countries = _countries,
-                currentState = _uiState.value
+                countries = _countries
             )
-        ).collect { state ->
-            if (state is UseCaseOutputWithStatus.Success) {
-                _uiState.update {
-                    state.result
+        ).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit
+                is UseCaseOutputWithStatus.Success -> _uiState.update { current ->
+                    if (current is UIState.Success) {
+                        UIState.Success(
+                            data = current.data.copy(
+                                countries = output.result,
+                                searchState = current.data.searchState.copy(query = query)
+                            )
+                        )
+                    } else {
+                        current
+                    }
                 }
+
+                is UseCaseOutputWithStatus.Failed -> Unit
             }
         }
     }
@@ -223,7 +237,10 @@ class CountriesViewModel @Inject constructor(
             _uiState.first { it is UIState.Success || it is UIState.Error }
         }
         if (loaded !is UIState.Success) {
-            return command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_country_load_failed)
+            return command.outcome(
+                AssistantOutcomeStatus.FAILED,
+                R.string.assistant_country_load_failed
+            )
         }
         return when (request) {
             is CountryRequest.Search -> {
@@ -231,24 +248,41 @@ class CountriesViewModel @Inject constructor(
                 updateSearchQuery(request.query)
                 command.success(R.string.assistant_country_searched, request.query)
             }
+
             CountryRequest.ClearSearch -> {
                 clearSearchQuery()
                 command.success(R.string.assistant_country_search_cleared)
             }
+
             is CountryRequest.Open -> {
-                val countries = _countries.filterIsInstance<CountryItem.CountryInfo>().map { it.country }
-                val found = FuzzyMatcher.find(request.name, countries) { listOf(it.name, it.code, it.capital) }
+                val countries =
+                    _countries.filterIsInstance<CountryItem.CountryInfo>().map { it.country }
+                val found = FuzzyMatcher.find(request.name, countries) {
+                    listOf(
+                        it.name,
+                        it.code,
+                        it.capital
+                    )
+                }
                 val match = found.match
                 when {
                     match != null -> {
                         onSelectedCountry(match)
                         command.success(R.string.assistant_country_opened, match.name.orEmpty())
                     }
+
                     found.alternatives.isEmpty() ->
-                        command.outcome(AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_country_not_found, request.name)
+                        command.outcome(
+                            AssistantOutcomeStatus.NOT_FOUND,
+                            R.string.assistant_country_not_found,
+                            request.name
+                        )
+
                     else -> command.outcome(
-                        AssistantOutcomeStatus.NOT_FOUND, R.string.assistant_country_not_found_suggest,
-                        request.name, found.alternatives.joinToString(" / ") { it.name.orEmpty() }
+                        AssistantOutcomeStatus.NOT_FOUND,
+                        R.string.assistant_country_not_found_suggest,
+                        request.name,
+                        found.alternatives.joinToString(" / ") { it.name.orEmpty() }
                     )
                 }
             }

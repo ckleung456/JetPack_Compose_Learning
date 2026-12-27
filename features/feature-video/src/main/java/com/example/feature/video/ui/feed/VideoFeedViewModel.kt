@@ -42,7 +42,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
@@ -76,7 +75,8 @@ class VideoFeedViewModel @Inject constructor(
     private val restoredIndex: Int = savedStateHandle[KEY_INDEX] ?: 0
 
     /** Where to resume the current item once an engine holds it: after process death or an engine switch. */
-    private var pendingSeek: Pair<Int, Long>? = savedStateHandle.get<Long>(KEY_POSITION)?.let { restoredIndex to it }
+    private var pendingSeek: Pair<Int, Long>? =
+        savedStateHandle.get<Long>(KEY_POSITION)?.let { restoredIndex to it }
 
     val feed: Flow<PagingData<Video>> = getVideoFeedUseCase(restoredIndex).cachedIn(viewModelScope)
 
@@ -106,8 +106,10 @@ class VideoFeedViewModel @Inject constructor(
     private var window: Map<Int, Video> = emptyMap()
     private var hasSettled = false
     private var screenActive = false
+
     /** The pager is on the load-more page, past the last loaded video. */
     private var onLoadMorePage = false
+
     /** The first page settled before the saved autoplay setting was read; decide once it is. */
     private var decidePlaybackOnSettings = false
 
@@ -130,12 +132,26 @@ class VideoFeedViewModel @Inject constructor(
                 onLoadMorePage = true
                 applyPlayback()
             }
+
             VideoFeedAction.TogglePlayPause -> {
                 _state.update { it.copy(isPlaying = !it.isPlaying) }
                 applyPlayback()
             }
-            VideoFeedAction.ToggleAutoplay -> viewModelScope.launch { saveAutoplay(!_state.value.autoplayEnabled, applyToCurrent = false) }
-            is VideoFeedAction.SetAutoplay -> viewModelScope.launch { saveAutoplay(action.enabled, applyToCurrent = false) }
+
+            VideoFeedAction.ToggleAutoplay -> viewModelScope.launch {
+                saveAutoplay(
+                    !_state.value.autoplayEnabled,
+                    applyToCurrent = false
+                )
+            }
+
+            is VideoFeedAction.SetAutoplay -> viewModelScope.launch {
+                saveAutoplay(
+                    action.enabled,
+                    applyToCurrent = false
+                )
+            }
+
             is VideoFeedAction.SelectEngine -> viewModelScope.launch { saveEngine(action.type) }
             VideoFeedAction.OpenSettings -> _state.update { it.copy(showSettings = true) }
             VideoFeedAction.CloseSettings -> _state.update { it.copy(showSettings = false) }
@@ -144,6 +160,7 @@ class VideoFeedViewModel @Inject constructor(
                 screenActive = true
                 applyPlayback()
             }
+
             VideoFeedAction.ScreenStopped -> {
                 screenActive = false
                 engine.value?.let { savedStateHandle[KEY_POSITION] = it.currentPosition() }
@@ -165,7 +182,12 @@ class VideoFeedViewModel @Inject constructor(
             savedStateHandle[KEY_INDEX] = index
             val settings = _state.value
             decidePlaybackOnSettings = !settings.settingsLoaded
-            _state.update { it.copy(currentIndex = index, isPlaying = settings.settingsLoaded && settings.autoplayEnabled) }
+            _state.update {
+                it.copy(
+                    currentIndex = index,
+                    isPlaying = settings.settingsLoaded && settings.autoplayEnabled
+                )
+            }
         }
         pushWindow()
         applyPlayback()
@@ -181,6 +203,7 @@ class VideoFeedViewModel @Inject constructor(
                         applySettings(output.failedResult ?: VideoSettings())
                         _events.send(VideoFeedEvent.ShowMessage(R.string.video_settings_load_failed))
                     }
+
                     is UseCaseOutputWithStatus.Progress -> Unit
                 }
             }
@@ -239,7 +262,9 @@ class VideoFeedViewModel @Inject constructor(
                 _state.update { it.copy(isOnline = online) }
                 if (online && !wasOnline) {
                     val index = _state.value.currentIndex
-                    if (state.value.playbackStates[index] is ItemPlaybackState.Error) engine.value?.retry(index)
+                    if (state.value.playbackStates[index] is ItemPlaybackState.Error) engine.value?.retry(
+                        index
+                    )
                     _events.send(VideoFeedEvent.RetryFeed)
                 }
             }
@@ -251,22 +276,33 @@ class VideoFeedViewModel @Inject constructor(
      * off (the assistant's "open videos without autoplay"), while the on-screen toggle leaves a playing video alone.
      */
     private suspend fun saveAutoplay(enabled: Boolean, applyToCurrent: Boolean): Boolean {
-        val result = setAutoplayUseCase(enabled).first { it !is UseCaseOutputWithStatus.Progress }
-        if (result !is UseCaseOutputWithStatus.Success) {
-            _events.send(VideoFeedEvent.ShowMessage(R.string.video_settings_save_failed))
-            return false
+        var saved = false
+        setAutoplayUseCase(enabled).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit // a local save: nothing to show meanwhile
+                is UseCaseOutputWithStatus.Success -> {
+                    saved = true
+                    if (enabled || applyToCurrent) {
+                        _state.update { it.copy(autoplayEnabled = enabled, isPlaying = enabled) }
+                        applyPlayback()
+                    }
+                }
+
+                is UseCaseOutputWithStatus.Failed ->
+                    _events.send(VideoFeedEvent.ShowMessage(R.string.video_settings_save_failed))
+            }
         }
-        if (enabled || applyToCurrent) {
-            _state.update { it.copy(autoplayEnabled = enabled, isPlaying = enabled) }
-            applyPlayback()
-        }
-        return true
+        return saved
     }
 
     private suspend fun saveEngine(type: PlaybackEngineType) {
-        val result = setPlaybackEngineUseCase(type).first { it !is UseCaseOutputWithStatus.Progress }
-        if (result !is UseCaseOutputWithStatus.Success) {
-            _events.send(VideoFeedEvent.ShowMessage(R.string.video_settings_save_failed))
+        setPlaybackEngineUseCase(type).collect { output ->
+            when (output) {
+                is UseCaseOutputWithStatus.Progress -> Unit // a local save: nothing to show meanwhile
+                is UseCaseOutputWithStatus.Success -> Unit  // the engine follows the saved setting
+                is UseCaseOutputWithStatus.Failed ->
+                    _events.send(VideoFeedEvent.ShowMessage(R.string.video_settings_save_failed))
+            }
         }
     }
 
@@ -280,19 +316,28 @@ class VideoFeedViewModel @Inject constructor(
     }
 
     private suspend fun handleAssistantCommand(command: AssistantCommand): AssistantOutcome {
-        val request = VideoRequest.from(command) ?: return command.outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
+        val request = VideoRequest.from(command)
+            ?: return command.outcome(AssistantOutcomeStatus.INVALID_ARGUMENT)
         return when (request) {
             is VideoRequest.OpenFeed -> {
-                val autoplay = request.autoplay ?: return command.success(R.string.assistant_video_opened)
+                val autoplay =
+                    request.autoplay ?: return command.success(R.string.assistant_video_opened)
                 if (!saveAutoplay(autoplay, applyToCurrent = true)) {
-                    command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_video_settings_failed)
+                    command.outcome(
+                        AssistantOutcomeStatus.FAILED,
+                        R.string.assistant_video_settings_failed
+                    )
                 } else {
                     command.success(if (autoplay) R.string.assistant_video_opened_autoplay_on else R.string.assistant_video_opened_autoplay_off)
                 }
             }
+
             is VideoRequest.SetAutoplay -> {
                 if (!saveAutoplay(request.enabled, applyToCurrent = true)) {
-                    command.outcome(AssistantOutcomeStatus.FAILED, R.string.assistant_video_settings_failed)
+                    command.outcome(
+                        AssistantOutcomeStatus.FAILED,
+                        R.string.assistant_video_settings_failed
+                    )
                 } else {
                     command.success(if (request.enabled) R.string.assistant_video_autoplay_on else R.string.assistant_video_autoplay_off)
                 }

@@ -40,6 +40,7 @@ fun Error.toFormErrors(isRegistration: Boolean): FormErrors = when (this) {
 
     AuthError.EmailTaken -> FormErrors(email = UiText.StringResource(R.string.auth_error_email_taken))
     AuthError.InvalidCredentials -> FormErrors(form = UiText.StringResource(R.string.auth_error_invalid_credentials))
+    AuthError.WrongPassword -> FormErrors(password = UiText.StringResource(R.string.auth_error_wrong_password))
     is AuthError.RateLimited -> FormErrors(
         form = UiText.StringResource(R.string.auth_error_rate_limited, retryAfterSeconds.toInt())
     )

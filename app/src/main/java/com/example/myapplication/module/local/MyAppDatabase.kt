@@ -16,7 +16,7 @@ import com.example.feature.doordash.module.domain.RestaurantLikedDb
         ChatRoomEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class MyAppDatabase : RoomDatabase() {
@@ -85,6 +85,13 @@ abstract class MyAppDatabase : RoomDatabase() {
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `chat_rooms` ADD COLUMN `pending` TEXT")
+            }
+        }
+
+        /** Messages from accounts deleted since are labelled "Deleted user" (`senderDeleted`); none are yet. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `senderDeleted` INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

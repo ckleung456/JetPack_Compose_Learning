@@ -113,6 +113,19 @@ class CountriesViewModelTest {
     }
 
     @Test
+    fun `a search while the list failed to load leaves the error shown`() = runTest {
+        apis.error = IllegalStateException("offline")
+        val viewModel = viewModel()
+        subscribe(viewModel)
+        val error = viewModel.uiState.first { it is UIState.Error }
+
+        viewModel.updateSearchQuery("tokyo")
+        advanceTimeBy(301)
+
+        Assert.assertEquals(error, viewModel.uiState.value)
+    }
+
+    @Test
     fun `clearing the search restores all countries`() = runTest {
         val viewModel = viewModel()
         subscribe(viewModel)

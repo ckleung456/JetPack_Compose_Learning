@@ -67,14 +67,17 @@ class ChatRemoteDataSource @Inject constructor(
                     Result.Error(ChatError.Timeout)
                 }
 
-                is ServerFrame.Error -> Result.Error(
-                    ChatError.Rejected(
-                        frame.message ?: frame.code
-                    )
-                )
+                is ServerFrame.Error -> Result.Error(frame.toChatError())
 
                 else -> Result.Success(match(reqId, frame)!!)
             }
         }
     }
+}
+
+/** A server's answer to a request, as a [ChatError]: the room limits by name, anything else as [ChatError.Rejected]. */
+internal fun ServerFrame.Error.toChatError(): ChatError = when (code) {
+    ServerFrame.Error.CODE_RATE_LIMITED -> ChatError.TooManyNewRooms(retryAfterMs)
+    ServerFrame.Error.CODE_TOO_MANY_ROOMS -> ChatError.TooManyRooms
+    else -> ChatError.Rejected(message ?: code)
 }

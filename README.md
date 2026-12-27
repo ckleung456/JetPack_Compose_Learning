@@ -56,7 +56,7 @@ MyApplication/
     ├── feature-business/    # Search nearby pizza & beer spots on Yelp, filter/search, like, view details
     ├── feature-video/       # TikTok-style vertical video feed: ExoPlayer, paging, preloading, autoplay and engine settings
     ├── feature-chat/        # Chat rooms over a WebSocket: create/search/join, unread badge, resend, push notifications
-    ├── feature-chat-api/    # Chat contract: ChatRoute, ChatDeepLink (notification → room)
+    ├── feature-chat-api/    # Chat contract: ChatRoute, ChatDeepLink (notification → room), JoinedChatRooms
     ├── feature-auth/        # Server question, sign in / register, fingerprint sign-in, Server & account settings, device registration
     ├── feature-auth-api/    # Auth contract: AuthRoute (Login, Register), typed AuthRequest (set server mode)
     ├── feature-settings/    # Settings screen: the sections features contribute (Server & account, Videos)
@@ -70,7 +70,7 @@ server/
 └── chat-relay/              # Node/TypeScript server: accounts and tokens, chat WebSocket, Postgres or SQLite, Redis or memory, FCM/HMS/JPush push
 ```
 
-Features never depend on each other: they share contracts through their `-api` modules, and the build enforces the module rules. See [docs/architecture.md](docs/architecture.md) for the patterns, the rules, the Gradle setup and the core modules.
+Features never depend on each other: they share contracts through their `-api` modules, and the build enforces the module rules. Every use case is a `FlowUseCase`, and ViewModels handle each of its outputs (progress, success, failure); plain checks are util functions rather than use cases. See [docs/architecture.md](docs/architecture.md) for the patterns, the rules, the Gradle setup and the core modules.
 
 ## Features
 
@@ -80,9 +80,9 @@ Features never depend on each other: they share contracts through their `-api` m
 | DoorDash | Nearby restaurants with likes saved in Room, and a detail screen | [docs/features/doordash.md](docs/features/doordash.md) |
 | Business | Yelp pizza and beer places near an address or the device location, with filters, search, likes (DataStore) kept in sync between list and detail | [docs/features/business.md](docs/features/business.md) |
 | Videos | TikTok-style vertical feed on ExoPlayer: paging with a load-more page, preloading with two switchable engines (Media3 PreloadManager or a 3-player pool), shared disk cache, saved autoplay setting, fullscreen in landscape | [docs/features/videos.md](docs/features/videos.md) |
-| Auth | Asks on first launch whether the local server runs; without it the app works with no sign in. With it: email + password sign in and registration (the display name is the chat name), fingerprint sign-in when the session ends, tokens encrypted at rest and kept in memory with silent refresh, sign out and sign out of all devices | [docs/features/auth.md](docs/features/auth.md) |
-| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, joins and leaves made offline kept pending and retried (on reconnect, and in the background with WorkManager), and FCM/HMS/JPush push while in the background (with a small relay server) | [docs/features/chat.md](docs/features/chat.md) |
-| Settings | Opened from the gear in every top bar: Server & account (server mode, fingerprint sign-in, sign out) and Videos (autoplay, playback engine), each section contributed by its feature | [docs/features/settings.md](docs/features/settings.md) |
+| Auth | Asks on first launch whether the local server runs; without it the app works with no sign in. With it: email + password sign in and registration (the display name is the chat name), fingerprint sign-in when the session ends, tokens encrypted at rest and kept in memory with silent refresh, sign out and sign out of all devices, change password (other devices signed out, fingerprint sign-in kept after one prompt) and delete account, and a per-account limit on wrong passwords | [docs/features/auth.md](docs/features/auth.md) |
+| Chat | Rooms by name with search and "name taken, join?", real-time messages with unread badges, resend for failed messages, joins and leaves made offline kept pending and retried (on reconnect, and in the background with WorkManager), and FCM/HMS/JPush push while in the background (with a small relay server). Names may use emoji (invisible characters are removed), rooms are public with limits on creating them, a deleted account's messages show "Deleted user", and a notification only opens a room that's on the device | [docs/features/chat.md](docs/features/chat.md) |
+| Settings | Opened from the gear in every top bar: Server & account (server mode, fingerprint sign-in, sign out, change password, delete account) and Videos (autoplay, playback engine), each section contributed by its feature | [docs/features/settings.md](docs/features/settings.md) |
 | Assistant | On-device chat that understands free-form requests and drives every feature; the same functions are exposed to system agents as AppFunctions | [docs/features/assistant.md](docs/features/assistant.md) |
 
 ## Build & run

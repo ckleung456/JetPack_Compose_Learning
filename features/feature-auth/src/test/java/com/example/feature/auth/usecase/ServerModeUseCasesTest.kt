@@ -13,12 +13,15 @@ import com.example.domain.Result
 import com.example.domain.assistant.AssistantCommand
 import com.example.domain.assistant.AssistantMessage
 import com.example.domain.assistant.AssistantOutcomeStatus
+import com.example.domain.UnexpectedError
 import com.example.domain.usecase.UseCaseOutputWithStatus.Failed
+import com.example.domain.usecase.UseCaseOutputWithStatus.Progress
 import com.example.domain.usecase.UseCaseOutputWithStatus.Success
 import com.example.feature.auth.AuthTestGraph
 import com.example.feature.auth.FakeServerHealth
 import com.example.feature.auth.FakeServerModes
 import com.example.feature.auth.R
+import com.example.feature.auth.assistant.serverModeFailure
 import com.example.feature.auth.api.AuthRequest
 import com.example.feature.auth.api.ServerModeChoice
 import com.example.feature.auth.grantFor
@@ -118,34 +121,137 @@ class ServerModeUseCasesTest {
             assertEquals(0, graph.health.checks)
         }
 
+    private fun AuthTestGraph.handleCommand() = HandleServerModeCommandUseCase(modes, setServerMode())
+
+    private fun command(choice: ServerModeChoice) = AuthRequest.SetServerMode(choice).toCommand()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `the assistant command switches mode and words the answer`() =
+    fun `the assistant command reports progress, then the switch worded as the answer`() =
         runTest(UnconfinedTestDispatcher()) {
             val graph = graph()
             graph.modes.setMode(AppMode.LOCAL)
-            val handle = HandleServerModeCommandUseCase(graph.modes, graph.setServerMode())
 
-            val toServer = handle(AuthRequest.SetServerMode(ServerModeChoice.SERVER).toCommand())
-            assertEquals(AssistantOutcomeStatus.SUCCESS, toServer.status)
+            val outputs = graph.handleCommand()(command(ServerModeChoice.SERVER)).toList()
+
+            assertTrue(outputs.first() is Progress)
+            val answer = (outputs.single { it !is Progress } as Success).result
+            assertEquals(AssistantOutcomeStatus.SUCCESS, answer.status)
+            assertEquals(AssistantMessage.Resource(R.string.assistant_server_mode_server), answer.message)
             assertEquals(AppMode.SERVER, graph.modes.current())
+        }
 
-            val again = handle(AuthRequest.SetServerMode(ServerModeChoice.SERVER).toCommand())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the assistant command to the mode already on changes nothing and says so`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph()
+            graph.modes.setMode(AppMode.LOCAL)
+
+            val outputs = graph.handleCommand()(command(ServerModeChoice.LOCAL)).toList()
+
+            val answer = (outputs.last() as Success).result
+            assertEquals(AssistantMessage.Resource(R.string.assistant_server_mode_already_local), answer.message)
+            assertEquals(0, graph.health.checks)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the assistant command to no server signs out first and answers with the switch`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph()
+            graph.modes.setMode(AppMode.SERVER)
+            graph.sessions.onSignedIn(grantFor("sam@example.test"))
+
+            val outputs = graph.handleCommand()(command(ServerModeChoice.LOCAL)).toList()
+
             assertEquals(
-                AssistantMessage.Resource(R.string.assistant_server_mode_already_server),
-                again.message
+                AssistantMessage.Resource(R.string.assistant_server_mode_local),
+                (outputs.last() as Success).result.message
+            )
+            assertEquals(listOf(false), graph.account.signOuts)
+            assertEquals(AppMode.LOCAL, graph.modes.current())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an unreachable or unverified server fails the command with its error and keeps the mode`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph()
+            graph.modes.setMode(AppMode.LOCAL)
+
+            graph.health.reachable = false
+            val unreachable = graph.handleCommand()(command(ServerModeChoice.SERVER)).toList().last()
+            assertEquals(ServerModeError.Unreachable(graph.health.serverUrl), (unreachable as Failed).error)
+
+            graph.health.insecure = true
+            val insecure = graph.handleCommand()(command(ServerModeChoice.SERVER)).toList().last()
+            assertEquals(
+                ServerModeError.Unreachable(graph.health.serverUrl, insecure = true),
+                (insecure as Failed).error
+            )
+            assertEquals(AppMode.LOCAL, graph.modes.current())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a command that isn't a server-mode one fails as such`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph()
+
+            val output = graph.handleCommand()(
+                AssistantCommand("set_server_mode", null, mapOf("mode" to "sometimes"))
+            ).toList().last()
+
+            assertEquals(ServerModeError.NotAServerModeCommand, (output as Failed).error)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an unexpected failure while switching comes out as Failed, not an exception`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val modes = FakeServerModes(AppMode.LOCAL)
+            val broken = object : ServerHealthRepository {
+                override val serverUrl = "http://10.0.2.2:8080/"
+                override suspend fun check(): ServerReachability = error("socket exploded")
+            }
+            val unusedAccount = object : AccountActions {
+                override suspend fun signOut(everywhere: Boolean): EmptyResult<AuthError> = error("not used")
+                override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> =
+                    error("not used")
+            }
+            val setMode = SetServerModeUseCase(
+                modes, sessionsOf(MutableStateFlow(SessionState.SignedOut)), unusedAccount,
+                ServerCheckTracker(), broken
             )
 
-            graph.modes.setMode(AppMode.LOCAL)
-            graph.health.reachable = false
-            val unreachable = handle(AuthRequest.SetServerMode(ServerModeChoice.SERVER).toCommand())
-            assertEquals(AssistantOutcomeStatus.FAILED, unreachable.status)
-            assertEquals(AppMode.LOCAL, graph.modes.current())
+            val output = HandleServerModeCommandUseCase(modes, setMode)(command(ServerModeChoice.SERVER)).toList().last()
 
-            val invalid =
-                handle(AssistantCommand("set_server_mode", null, mapOf("mode" to "sometimes")))
-            assertEquals(AssistantOutcomeStatus.INVALID_ARGUMENT, invalid.status)
+            assertTrue((output as Failed).error is UnexpectedError)
+            assertEquals(AppMode.LOCAL, modes.current())
         }
+
+    @Test
+    fun `failed commands are worded for the assistant`() {
+        val command = command(ServerModeChoice.SERVER)
+        val url = "http://10.0.2.2:8080/"
+
+        assertEquals(
+            AssistantOutcomeStatus.INVALID_ARGUMENT,
+            command.serverModeFailure(ServerModeError.NotAServerModeCommand).status
+        )
+        val unreachable = command.serverModeFailure(ServerModeError.Unreachable(url))
+        assertEquals(AssistantOutcomeStatus.FAILED, unreachable.status)
+        assertEquals(AssistantMessage.Resource(R.string.assistant_server_mode_unreachable, listOf(url)), unreachable.message)
+        assertEquals(
+            AssistantMessage.Resource(R.string.assistant_server_mode_insecure, listOf(url)),
+            command.serverModeFailure(ServerModeError.Unreachable(url, insecure = true)).message
+        )
+        assertEquals(
+            AssistantMessage.Resource(R.string.assistant_server_mode_failed),
+            command.serverModeFailure(UnexpectedError("boom")).message
+        )
+    }
 
     @Test
     fun `assistant requests round-trip through commands`() {

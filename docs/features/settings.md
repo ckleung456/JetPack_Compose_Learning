@@ -7,7 +7,7 @@ assistant opens it too ("open settings").
 
 | Section | What it holds |
 | --- | --- |
-| Server & account | **Use the local server** (on: sign in and chat through the server; off: no sign in, chat stays on the device). Turning it on checks the server first; turning it off asks, because it signs out on this device. **Fingerprint sign-in** (server mode, signed in, and a device with a strong biometric only). **Signed in as …** with **Sign out** and **Sign out of all devices**. See [Auth](auth.md). |
+| Server & account | **Use the local server** (on: sign in and chat through the server; off: no sign in, chat stays on the device). Turning it on checks the server first; turning it off asks, because it signs out on this device. **Fingerprint sign-in** (server mode, signed in, and a device with a strong biometric only). **Signed in as …** with **Sign out**, **Sign out of all devices**, **Change password** and **Delete account**. See [Auth](auth.md#change-password-and-delete-account). |
 | Videos | **Autoplay** and the **Playback engine**: the same saved settings as the feed's own settings sheet and the assistant. See [Videos](videos.md). |
 
 | Without the server | Signed in | Turning the server off |
@@ -40,5 +40,5 @@ app               ── provides LocalShellActions(openSettings) and registers 
 - `feature-settings`: sections are sorted by order, then key; each section shows under its heading, and the screen has
   no gear of its own.
 - `feature-auth`: the Server & account section (sign out only when signed in, fingerprint only when available, the
-  actions it sends) and its use cases. See [Auth](auth.md#tests).
+  actions it sends, the change password and delete account dialogs) and its use cases. See [Auth](auth.md#tests).
 - `app` (instrumented): `ServerModeGateTest` opens Settings from the gear and finds both sections.

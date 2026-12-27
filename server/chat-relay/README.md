@@ -111,7 +111,8 @@ REDIS_URL=redis://localhost:6379 npm test  # also runs the session tests against
 
 ## Schema and partitions
 
-`migrations/001_init.sql` creates the tables and `npm run db:migrate` creates their hash partitions. The migration
+`migrations/001_init.sql` creates the tables (`002_deleted_users.sql` adds two small ones for deleted accounts) and
+`npm run db:migrate` creates their hash partitions. The migration
 script is idempotent and holds an advisory lock, so concurrent deploys don't race. Partition counts can be changed
 when the tables are first created: `npm run db:migrate -- --messages 64 --room-members 32 --users 16 --rooms 16 --devices 16`.
 
@@ -123,6 +124,8 @@ when the tables are first created: `npm run db:migrate -- --messages 64 --room-m
 | `room_members` | `HASH (room_id)` | 32 | Fan-out reads members by room (one partition); "my rooms" uses a per-partition index on `user_id` |
 | `messages` | `HASH (room_id)` | 64 | PK `(room_id, seq)`; `UNIQUE (room_id, client_msg_id)` makes resends idempotent |
 | `devices` | `HASH (user_id)` | 16 | One row per signed-in install: push provider and token |
+| `deleted_users` | none | — | One row per deleted account; messages fetched later from it carry `senderDeleted` |
+| `room_deleted_senders` | none | — | The rooms each deleted account was in, so a sync of the room lists it (`sync_done.deletedSenders`) |
 
 Hash partitioning on `room_id` keeps a room's messages and members together, so the hot paths (send, fan-out, sync)
 each touch one partition. 64 message partitions put a few billion rows within reach before any single partition grows
@@ -140,14 +143,19 @@ All bodies are JSON. Errors are `{"error": {"code", "message"}}`, and a 429 carr
 | `POST /v1/auth/refresh` `{refreshToken}` | — | A new pair; the old refresh token stops working. Reusing a rotated token revokes that session (401), forgets its device's push token and closes its socket, except for a retry within the grace period |
 | `POST /v1/auth/logout` `{deviceId?}` | Bearer | Ends this session, removes the device's push token, closes its socket |
 | `POST /v1/auth/logout-all` | Bearer | Ends every session of the account; its access tokens stop working at once, and every push token of the account is forgotten |
+| `POST /v1/auth/password` `{currentPassword, newPassword, deviceId}` | Bearer | A new token bundle for this device. Every other device is signed out: sessions, already issued access tokens, push registrations and sockets. 403 `wrong_password` (not 401, which apps take for an expired session); wrong passwords count against the account like logins |
 | `GET /v1/auth/session` | Bearer | The session the token belongs to |
 | `GET /v1/me`, `PATCH /v1/me {displayName}` | Bearer | The account; a new display name is used for the next messages |
-| `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer, live session | Where to push for this install (`fcm`, `hms`, `jpush`). Refused (401) once the session signed out, even with an unexpired access token |
+| `DELETE /v1/me` `{password}` → 204 | Bearer | Deletes the account: user, email (free to register again), sessions, push registrations and memberships. Its messages stay under the name they were sent with and are flagged as from a deleted account (see below). 403 `wrong_password` |
+| `PUT /v1/devices/:deviceId {provider, token, appVersion?}` | Bearer | Where to push for this install (`fcm`, `hms`, `jpush`) |
 | `DELETE /v1/devices/:deviceId` | Bearer | |
-| `PUT /v1/rooms/:roomId/membership {roomName}` → `{room}` | Bearer | Joins the room, creating it if needed (as the socket's `join`); `roomName` must match the id (`400 invalid_room`). 30 joins and leaves a minute per user |
+| `PUT /v1/rooms/:roomId/membership {roomName}` → `{room}` | Bearer | Joins the room, creating it if needed (as the socket's `join`); `roomName` must match the id (`400 invalid_room`). 30 joins and leaves a minute per user. 429 over the room creation limit, 409 `too_many_rooms` over the membership cap |
 | `DELETE /v1/rooms/:roomId/membership` → 204 | Bearer | Leaves the room. The app uses these two to finish a pending join or leave in the background, without a socket |
 | `GET /healthz`, `GET /readyz` | — | Liveness; readiness and modes |
 | `GET /ws` (upgrade) | Bearer header (in development also `?access_token=`, which production refuses because URLs end up in access logs) | 401 before the upgrade if the token is bad. When the token expires the socket is closed with code 4401, and the app reconnects with a refreshed one |
+
+"Bearer" means a valid access token **whose session still exists**: every route checks it, so a token stops working
+the moment its device signs out (or is signed out by a password change), not when it expires.
 
 A token bundle is `{tokenType, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt, user, yelp}`, with times
 in epoch milliseconds. The access token lives 15 minutes (`ACCESS_TTL_S`) and the refresh token 30 days
@@ -163,6 +171,28 @@ Rate limits: 60 requests/min per IP overall; login 5/min per IP and email (and 2
 refresh 10/min; WebSocket connects 30/min per IP; chat sends 20 per user and 200 per room every 10 s. An over-limit
 send is answered with an `error` frame (`rate_limited`, `retryAfterMs`) and the socket stays open. A client that
 floods frames is still disconnected (1008).
+
+**Wrong passwords per account:** 5 in 15 minutes, from any IP, across login, password change and account deletion.
+Only failures count, so the owner signing in doesn't use it up; past the limit even the right password gets 429 until
+the oldest failure is 15 minutes old. An unknown email is limited the same way, so answers don't tell which emails
+exist. The trade-off: someone can lock an account for 15 minutes by guessing on purpose. Concurrent guesses can pass
+the limit by a few, within the per-IP limits.
+
+**Rooms:** rooms are public (see Limitations), so creating them is what's limited: 20 new rooms per user per hour,
+whichever way they are made (`create`, `join`, `send`, `hello`, REST join). Joining a room that exists is free. A user
+can be in at most 500 rooms. Over the limits, `create` / `join` get an `error` frame with their `reqId` (`rate_limited`
+with `retryAfterMs`, or `too_many_rooms`), a `send` to a new room gets `rate_limited` with its `id`, and a `hello`
+keeps every existing room but only as many new ones as the hour allows.
+
+**Names:** room and display names lose invisible characters (control characters, text-direction overrides, zero-width
+space, word joiner, soft hyphen, BOM...), whitespace runs become one space, and they are trimmed. Emoji are kept,
+including the joiners, variation selectors and tag characters they are built from. The app applies the identical rule
+(`core/domain/Names.kt`); `test/fixtures/names.json` runs against both.
+
+**Deleted accounts:** messages from a deleted account keep their name. Connected members of its rooms get
+`{"type":"user_deleted","userId"}`; a later `sync` or `history` flags its messages `senderDeleted: true`, and the
+room's `sync_done` lists `deletedSenders`, so an app that was offline labels the copies it has. The app shows
+"Deleted user" with the name.
 
 ### Retries and idempotency
 
@@ -299,9 +329,13 @@ through JPush, which routes each push through that brand's own channel; see
 
 ## Limitations
 
-- Rooms are public by design (the name is the id): anyone signed in can find and join one.
+- Rooms are public by design (the name is the id): anyone signed in can find and join one, and only their creation is
+  limited. Private rooms are a planned feature of their own: an owner per room, invites (a link or code) as the only
+  way in, private rooms left out of search, and owners able to remove members. Room ids would then stop being the
+  name, so two private rooms could share one.
 - A single process holds the online connections. Postgres, Redis sessions, rate limits, `seq` and the member cache
   already work across processes, but running several still needs: presence in Redis (which installs are connected
   anywhere, for the push decisions), a shared pub/sub (e.g. Redis) to deliver each message to sockets on other
   instances, and a durable push queue (e.g. a Redis stream) in place of the in-process one.
-- No email verification or password reset. A real deployment adds both, plus breached-password checks.
+- No email verification or password reset ("forgot password"): both need an email provider. Signed-in users can change
+  their password and delete their account. A real deployment adds both, plus breached-password checks.

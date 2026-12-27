@@ -1,6 +1,7 @@
 package com.example.feature.auth.usecase
 
 import com.example.auth.biometric.BiometricCredentialStore
+import com.example.auth.model.AuthGrant
 import com.example.auth.model.AuthUser
 import com.example.auth.session.SessionManager
 import com.example.domain.usecase.UseCaseOutputWithStatus
@@ -18,15 +19,15 @@ import javax.inject.Inject
 class CompleteSignInUseCase @Inject constructor(
     private val sessions: SessionManager,
     private val store: BiometricCredentialStore,
-) : FlowUseCase<CompleteSignInInput, AuthUser, AuthUser>() {
+) : FlowUseCase<CompleteSignInInput, AuthGrant, AuthUser>() {
 
-    override suspend fun flowWork(input: CompleteSignInInput): Flow<AuthUser> = flow {
+    override suspend fun flowWork(input: CompleteSignInInput): Flow<AuthGrant> = flow {
         input.enrollment?.let { store.save(it.challenge, input.staged.email, it.password) }
         if (input.declined) store.setDeclined(declined = true)
         sessions.onSignedIn(grant = input.staged.grant)
-        emit(input.staged.grant.user)
+        emit(input.staged.grant)
     }
 
-    override suspend fun onSucceedDataHandling(intermediate: AuthUser) =
-        UseCaseOutputWithStatus.Success(intermediate)
+    override suspend fun onSucceedDataHandling(intermediate: AuthGrant) =
+        UseCaseOutputWithStatus.Success(intermediate.user)
 }

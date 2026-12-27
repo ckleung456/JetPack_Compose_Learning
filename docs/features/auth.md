@@ -36,6 +36,9 @@ The server side is `server/chat-relay`. Its [README](../../server/chat-relay/REA
 | Staying signed in | The session is restored once when the process starts; a splash shows meanwhile. Requests refresh the access token on their own, shortly before it expires or after a 401. |
 | Session ended | If a refresh is refused (signed out everywhere, refresh token reused or expired), the app signs out locally and shows Sign in, where fingerprint sign-in is offered if it was set up. The server stops pushing to a device as soon as its session ends this way, so a signed-out phone gets no more message text. |
 | Sign out | Settings › Server & account, or chat's person menu. This device: the server ends the session and removes the device's push token. If the server can't be reached, the device signs out anyway. All devices: needs the server to confirm, and also turns fingerprint sign-in off. |
+| Change password | Settings › Server & account. Asks for the current and the new password (8–128 characters). Every other device is signed out; this one stays signed in with new tokens. If fingerprint sign-in was on, the fingerprint prompt follows at once to save the new password; cancelling it leaves fingerprint sign-in off until the next password sign in. A wrong current password shows on its field. |
+| Delete account | Settings › Server & account. Asks for the password and warns it can't be undone. Every device is signed out, fingerprint sign-in is deleted, chat is cleared here, and the app returns to Sign in. The email can be used for a new account. Messages already sent stay in their rooms under the name, shown with **Deleted user**. |
+| Wrong passwords | Five wrong passwords for one account in 15 minutes, from any device, lock it for the rest of the window: sign in, change password and delete account then say "try again in N seconds". |
 | Switching to no server | Asks first. It signs out on this device and clears chat, so no account token stays behind while serverless. Fingerprint sign-in is turned off too. |
 | Business tab | Uses the Yelp key the server sends with the tokens. If the server has none, or there is no server, a debug build uses its own `YELP_API_TOKEN`; a release build has none and the tab shows its error. |
 
@@ -84,7 +87,7 @@ make the decisions:
 - `ObserveAppGateUseCase` decides what the app shows.
 - `SetServerModeUseCase` decides whether a switch is allowed. It returns only the saved mode, not a screen.
 - `BiometricOfferRule` decides whether to offer fingerprint sign-in.
-- `CheckLoginFormUseCase` / `CheckRegisterFormUseCase` decide whether a form can be sent.
+- `AuthValidation.canSubmitLogin` / `canSubmitRegister` decide whether a form can be sent (plain checks, not use cases).
 
 Observe use cases and command use cases stay separate. A screen's state comes from the observe use case, which
 follows changes from anywhere (another screen, the assistant, a session ending on the server). A command's output only
@@ -136,6 +139,21 @@ A request can succeed while its response is lost. The retry then has to be harml
 
 Server details are in the [server README](../../server/chat-relay/README.md#retries-and-idempotency).
 
+## Change password and delete account
+
+- **Server**: `POST /v1/auth/password` and `DELETE /v1/me`, both asking for the password again. A wrong one is
+  403 `wrong_password` (`AuthError.WrongPassword`), not 401, so the token authenticator doesn't take it for an
+  expired session. See the [server README](../../server/chat-relay/README.md#api).
+- **`core:auth`**: `AccountSecurity` (implemented by `AccountService`). `changePassword` saves the new tokens first (the
+  old ones stopped working on the server), then deletes the saved fingerprint credential, which holds the old
+  password. `deleteAccount` deletes fingerprint sign-in and signs out locally, which runs the sign-out hooks (chat
+  clears its data).
+- **`feature-auth`**: `ChangePasswordUseCase` (the new password follows the registration rule before anything is
+  sent; it reports whether fingerprint sign-in should be set up again), `DeleteAccountUseCase`, and
+  `SaveBiometricPasswordUseCase` for the re-enrollment. `ServerSettingsViewModel` holds the passwords in the dialog
+  state and the pending re-enrollment in memory only, and asks the section to show the prompt with an event.
+- **Not included**: "forgot password". It needs an email provider, which the server doesn't have.
+
 ## Fingerprint sign-in
 
 - **Key**: a separate Keystore key, `auth_biometric_v1` (AES-256-GCM). It is created with
@@ -148,7 +166,8 @@ Server details are in the [server README](../../server/chat-relay/README.md#retr
   they did, the gate would swap to the app before the offer could be shown. `BiometricEnrollmentFlow` then runs offer →
   prompt → `CompleteSignInUseCase`, which saves the encrypted password (when enabled) and activates the session. A
   cancelled or failed prompt still signs in.
-- **Deleted when**: the user turns it off in Settings, signs out of all devices, or switches mode. It is also deleted
+- **Deleted when**: the user turns it off in Settings, signs out of all devices, switches mode, changes the password
+  (then saved again right away after a fingerprint prompt) or deletes the account. It is also deleted
   when fingerprints change (the key is invalidated; the user is told and signs in with the password once), and when the
   server rejects the saved password (changed elsewhere).
 - `MainActivity` is a `FragmentActivity`, because `BiometricPrompt` needs one.
@@ -265,7 +284,9 @@ issues a new certificate for the same key, like a production renewal: the pins s
 - **`feature-auth`**:
   - `ServerModeUseCasesTest`: the gate from question to sign in to the app; an unreachable server leaves the mode
     unset; switching to no server signs out first, and waits for a session that is still loading; a check cut short
-    by a closed screen resets "checking"; the assistant command and its answers.
+    by a closed screen resets "checking"; the assistant command: `Progress`, then the switch (or "already") worded
+    as the answer, or `Failed` with its error (unreachable, unverified, not a server-mode command, unexpected), and
+    the wording of each failure.
   - `AuthUseCasesTest`: staging before the session starts, validation before any network call, the device id, the
     offer rule, turning fingerprint sign-in off and on.
   - `LoginViewModelTest`: the offer before the session starts, enrollment saving the password, declining, a cancelled
@@ -273,6 +294,12 @@ issues a new certificate for the same key, like a production renewal: the pins s
     password changed elsewhere, and process death keeping everything but the password. `RegisterViewModelTest` covers
     the same flow for registration, plus the Idempotency-Key: the same key on a retry and after process death, a new
     key after editing the name or email, and the in-progress answer.
+  - `AccountSecurityTest`: a password change keeps this device signed in with the new tokens, deletes the old saved
+    password and asks for re-enrollment, changes nothing on a wrong current password, and checks the new one's length
+    first; the re-enrollment saves the new password; deleting signs out and deletes fingerprint sign-in, and a wrong
+    password or no connection changes nothing. The settings ViewModel: errors on the right field, the prompt after a
+    change, a cancelled prompt, deletion ending the session, and the assistant's mode switch (busy while it runs, its
+    answer or failure reported).
   - `AuthRemoteRepositoryImplTest` (MockWebServer): the wire format, error codes, and the `Idempotency-Key` header.
   - Compose (Robolectric): the screens, the fingerprint button and offer, `ServerModeDialog`, the settings section.
   - The biometric tests use a `FakeBiometricStore`. The Keystore and the system prompt need a device.

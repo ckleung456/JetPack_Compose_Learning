@@ -56,6 +56,8 @@ data class ChatMessage(
     val sentAt: Long,
     val isMine: Boolean,
     val status: MessageStatus,
+    /** The sender deleted their account; the name stays, with a "Deleted user" label. */
+    val senderDeleted: Boolean = false,
 )
 
 enum class MessageStatus {

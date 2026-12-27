@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.domain.usecase.UseCaseOutputWithStatus
+import com.example.feature.auth.model.domain.AuthValidation
 import com.example.feature.auth.model.domain.BiometricEnrollmentStep
 import com.example.feature.auth.model.domain.FormErrors
 import com.example.feature.auth.model.domain.RegisterAction
@@ -12,13 +13,15 @@ import com.example.feature.auth.model.domain.RegisterInput
 import com.example.feature.auth.model.domain.RegisterState
 import com.example.feature.auth.model.domain.toFormErrors
 import com.example.feature.auth.ui.common.BiometricEnrollmentFlow
-import com.example.feature.auth.usecase.CheckRegisterFormUseCase
 import com.example.feature.auth.usecase.RegisterUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,7 +32,6 @@ import javax.inject.Inject
 class RegisterViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val registerUseCase: RegisterUseCase,
-    private val checkRegisterFormUseCase: CheckRegisterFormUseCase,
     private val enrollment: BiometricEnrollmentFlow,
 ) : ViewModel() {
 
@@ -46,7 +48,7 @@ class RegisterViewModel @Inject constructor(
         )
             .let {
                 it.copy(
-                    canSubmit = checkRegisterFormUseCase(
+                    canSubmit = AuthValidation.canSubmitRegister(
                         it.displayName,
                         it.email,
                         it.password
@@ -91,12 +93,20 @@ class RegisterViewModel @Inject constructor(
                     )
                 }
 
-            RegisterAction.OnTogglePasswordVisibility -> _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+            RegisterAction.OnTogglePasswordVisibility -> _state.update {
+                it.copy(isPasswordVisible = !it.isPasswordVisible)
+            }
+
             RegisterAction.OnSubmit -> submit()
-            RegisterAction.OnLoginClick -> viewModelScope.launch { _events.send(RegisterEvent.NavigateBack) }
+            RegisterAction.OnLoginClick -> viewModelScope.launch {
+                _events.send(RegisterEvent.NavigateBack)
+            }
+
             RegisterAction.OnEnableBiometricClick -> step { enrollment.accept() }
             RegisterAction.OnDeclineBiometricClick -> step { enrollment.decline() }
-            is RegisterAction.OnBiometricResult -> step { enrollment.onPromptResult(action.result) }
+            is RegisterAction.OnBiometricResult -> step {
+                enrollment.onPromptResult(result = action.result)
+            }
         }
     }
 
@@ -104,7 +114,7 @@ class RegisterViewModel @Inject constructor(
         transform(current).let {
             it.copy(
                 canSubmit = !it.isSubmitting &&
-                        checkRegisterFormUseCase(
+                        AuthValidation.canSubmitRegister(
                             displayName = it.displayName,
                             email = it.email,
                             password = it.password
@@ -131,12 +141,10 @@ class RegisterViewModel @Inject constructor(
                         errors = FormErrors()
                     )
 
-                    is UseCaseOutputWithStatus.Success -> handle(
-                        step = enrollment.start(
-                            staged = output.result,
-                            password = current.password
-                        )
-                    )
+                    is UseCaseOutputWithStatus.Success -> enrollment.start(
+                        staged = output.result,
+                        password = current.password
+                    ).collect { step -> handle(step) }
 
                     is UseCaseOutputWithStatus.Failed -> setSubmitting(
                         submitting = false,
@@ -155,9 +163,9 @@ class RegisterViewModel @Inject constructor(
         savedStateHandle.remove<String>(KEY_SUBMISSION)
     }
 
-    private fun step(next: suspend () -> BiometricEnrollmentStep) {
+    private fun step(next: () -> Flow<BiometricEnrollmentStep>) {
         _state.update { it.copy(isBiometricOfferShown = false) }
-        viewModelScope.launch { handle(next()) }
+        next().onEach { step -> handle(step = step) }.launchIn(viewModelScope)
     }
 
     private fun handle(step: BiometricEnrollmentStep) {
@@ -169,6 +177,11 @@ class RegisterViewModel @Inject constructor(
             is BiometricEnrollmentStep.Prompt -> viewModelScope.launch {
                 _events.send(RegisterEvent.ShowBiometricPrompt(step.cipher))
             }
+
+            BiometricEnrollmentStep.Working -> setSubmitting(
+                submitting = true,
+                errors = FormErrors()
+            )
 
             BiometricEnrollmentStep.Done -> Unit
             is BiometricEnrollmentStep.Failed -> setSubmitting(
@@ -182,7 +195,7 @@ class RegisterViewModel @Inject constructor(
         it.copy(
             isSubmitting = submitting,
             errors = errors,
-            canSubmit = !submitting && checkRegisterFormUseCase(
+            canSubmit = !submitting && AuthValidation.canSubmitRegister(
                 it.displayName,
                 it.email,
                 it.password

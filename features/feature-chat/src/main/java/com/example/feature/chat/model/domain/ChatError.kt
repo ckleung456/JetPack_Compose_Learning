@@ -22,6 +22,18 @@ sealed interface ChatError : DataError {
         override val kind = Kind.HTTP
     }
 
+    /** This account made as many new rooms as the server allows in an hour; joining existing rooms still works. */
+    data class TooManyNewRooms(val retryAfterMs: Long?) : ChatError {
+        override val kind = Kind.HTTP
+        override val message: String? = null
+    }
+
+    /** This account is in as many rooms as the server allows; leave one to join another. */
+    data object TooManyRooms : ChatError {
+        override val kind = Kind.HTTP
+        override val message: String? = null
+    }
+
     /** Creating a room whose name is already used; the caller can offer to join [room] instead. */
     data class NameTaken(val room: RoomSummary) : ChatError {
         override val kind = Kind.UNEXPECTED

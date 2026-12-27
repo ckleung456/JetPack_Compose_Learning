@@ -8,7 +8,13 @@ import com.example.auth.biometric.BiometricChallenge
 import com.example.auth.biometric.BiometricCredentialStore
 import com.example.auth.biometric.BiometricCredentials
 import com.example.auth.biometric.BiometricError
+import com.example.auth.data.AccountRemoteRepository
 import com.example.auth.data.AuthRemoteRepository
+import com.example.auth.model.PushChannel
+import com.example.auth.session.AccountService
+import com.example.feature.auth.usecase.ChangePasswordUseCase
+import com.example.feature.auth.usecase.DeleteAccountUseCase
+import com.example.feature.auth.usecase.SaveBiometricPasswordUseCase
 import com.example.auth.data.DeviceIdRepository
 import com.example.auth.data.SessionLocalRepository
 import com.example.auth.data.StoredSession
@@ -196,6 +202,40 @@ class FakeServerHealth(var reachable: Boolean = true) : ServerHealthRepository {
     }
 }
 
+/** The server's account routes: one account whose password is [password]; [error] fails every call. */
+class FakeAccountRemote : AccountRemoteRepository {
+    var password = "old password"
+    var error: AuthError? = null
+    var deleted = false
+    val calls = mutableListOf<String>()
+
+    override suspend fun logout(deviceId: String): EmptyResult<AuthError> = Result.Success(Unit)
+    override suspend fun logoutAll(): EmptyResult<AuthError> = Result.Success(Unit)
+    override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> = error("not used")
+    override suspend fun registerDevice(deviceId: String, channel: PushChannel, token: String, appVersion: String) =
+        Result.Success(Unit)
+
+    override suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        deviceId: String,
+    ): Result<AuthGrant, AuthError> {
+        calls += "password:$deviceId"
+        error?.let { return Result.Error(it) }
+        if (currentPassword != password) return Result.Error(AuthError.WrongPassword)
+        password = newPassword
+        return Result.Success(grantFor("sam@example.test").copy(accessToken = "access-2", refreshToken = "refresh-2"))
+    }
+
+    override suspend fun deleteAccount(password: String): EmptyResult<AuthError> {
+        calls += "delete"
+        error?.let { return Result.Error(it) }
+        if (password != this.password) return Result.Error(AuthError.WrongPassword)
+        deleted = true
+        return Result.Success(Unit)
+    }
+}
+
 /** Records sign-outs; signing out ends the [sessions] session like the real AccountService. */
 class FakeAccountActions(private val sessions: SessionManager) : AccountActions {
     val signOuts = mutableListOf<Boolean>()
@@ -225,6 +265,14 @@ class AuthTestGraph(scope: CoroutineScope) {
     val health = FakeServerHealth()
     val account = FakeAccountActions(sessions)
     val checks = ServerCheckTracker()
+    val accountRemote = FakeAccountRemote()
+    val accountService = AccountService(sessions, accountRemote, deviceIds, biometrics)
+
+    /** Signed in as sam@example.test, as after a password sign in. */
+    suspend fun signIn() = sessions.onSignedIn(grantFor("sam@example.test"))
+    fun changePassword() = ChangePasswordUseCase(accountService, biometrics)
+    fun deleteAccount() = DeleteAccountUseCase(accountService)
+    fun saveBiometricPassword() = SaveBiometricPasswordUseCase(sessions, biometrics)
 
     val offerRule get() = BiometricOfferRule(biometrics)
     fun login() = LoginUseCase(remote, deviceIds, offerRule)

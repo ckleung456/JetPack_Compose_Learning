@@ -808,4 +808,77 @@ class ChatRepositoryImplTest {
 
         assertEquals(MessageStatus.FAILED, dao.getMessage(id)?.status)
     }
+
+    // Deleted accounts: their messages keep the name and get the "Deleted user" label.
+
+    @Test
+    fun `user_deleted labels every stored message of that sender, and only those`() = runTest {
+        val repo = repository()
+        repo.joined("hiking")
+        repo.joined("books")
+        socket.receive(msgJson("m1", sender = "alex", seq = 1))
+        socket.receive(msgJson("m2", roomId = "books", sender = "alex", seq = 1))
+        socket.receive(msgJson("m3", sender = "sam", seq = 2))
+
+        socket.receive("""{"type":"user_deleted","userId":"alex"}""")
+
+        assertEquals(true, dao.getMessage("m1")?.senderDeleted)
+        assertEquals(true, dao.getMessage("m2")?.senderDeleted)
+        assertEquals(false, dao.getMessage("m3")?.senderDeleted)
+        // The name stays.
+        assertEquals("Alex", repo.observeMessages("hiking", 10).first().first { it.id == "m1" }.senderName)
+        assertEquals(true, repo.observeMessages("hiking", 10).first().first { it.id == "m1" }.senderDeleted)
+    }
+
+    @Test
+    fun `a sync's deletedSenders labels the copies this device already had`() = runTest {
+        val repo = repository()
+        repo.joined("hiking")
+        socket.receive(msgJson("m1", sender = "alex", seq = 1))
+
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":1,"deletedSenders":["alex"]}""")
+
+        assertEquals(true, dao.getMessage("m1")?.senderDeleted)
+    }
+
+    @Test
+    fun `a message that arrives flagged senderDeleted is stored with the label, also over an existing copy`() = runTest {
+        val repo = repository()
+        repo.joined("hiking")
+        socket.receive(msgJson("m1", sender = "alex", seq = 1))
+        val flagged = msgJson("m1", sender = "alex", seq = 1).dropLast(1) + ""","senderDeleted":true}"""
+        val fresh = msgJson("m2", sender = "alex", seq = 2).dropLast(1) + ""","senderDeleted":true}"""
+
+        socket.receive(flagged)
+        socket.receive(fresh)
+
+        assertEquals(true, dao.getMessage("m1")?.senderDeleted)
+        assertEquals(true, dao.getMessage("m2")?.senderDeleted)
+    }
+
+    // Room limits
+
+    @Test
+    fun `creating a room over the hourly limit says so`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.Create)?.let {
+                """{"type":"error","reqId":"${it.reqId}","code":"rate_limited","retryAfterMs":60000}"""
+            }
+        }
+        val repo = repository()
+
+        assertEquals(Result.Error(ChatError.TooManyNewRooms(60_000)), repo.createRoom("Brand new"))
+        assertTrue(repo.observeRooms().first().isEmpty())
+    }
+
+    @Test
+    fun `a join over the membership cap says so and stays pending, for a retry`() = runTest {
+        socket.reply = { frame ->
+            (frame as? ClientFrame.Join)?.reqId?.let { """{"type":"error","reqId":"$it","code":"too_many_rooms"}""" }
+        }
+        val repo = repository()
+
+        assertEquals(Result.Error(ChatError.TooManyRooms), repo.joined("hiking"))
+        assertEquals(RoomPending.JOIN, dao.getRoom("hiking")?.pending)
+    }
 }

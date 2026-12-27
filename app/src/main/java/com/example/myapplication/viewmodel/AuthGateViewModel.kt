@@ -9,15 +9,15 @@ import com.example.feature.auth.usecase.ObserveAppGateUseCase
 import com.example.feature.auth.usecase.SetServerModeUseCase
 import com.example.myapplication.model.domain.AppGateAction
 import com.example.myapplication.model.domain.AppGateState
-import com.example.shared.lib.awaitOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -50,7 +50,17 @@ class AuthGateViewModel @Inject constructor(
             AppGateAction.OnUseServer -> AppMode.SERVER
             AppGateAction.OnContinueWithoutServer -> AppMode.LOCAL
         }
-        modeChange = viewModelScope.launch { setServerMode(mode).awaitOutcome() }
+        modeChange = setServerMode(mode)
+            .onEach { output ->
+                when (output) {
+                    // The gate itself follows the check ("checking", "can't reach") and the saved mode through
+                    // observeGate, so a step here has nothing more to show.
+                    is UseCaseOutputWithStatus.Progress,
+                    is UseCaseOutputWithStatus.Success,
+                    is UseCaseOutputWithStatus.Failed -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun AppGate.toState(): AppGateState = when (this) {

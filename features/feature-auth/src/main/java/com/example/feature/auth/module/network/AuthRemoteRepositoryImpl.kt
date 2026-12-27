@@ -8,6 +8,8 @@ import com.example.auth.model.AuthUser
 import com.example.auth.model.PushChannel
 import com.example.domain.EmptyResult
 import com.example.domain.Result
+import com.example.feature.auth.model.network.ChangePasswordRequestDto
+import com.example.feature.auth.model.network.DeleteAccountRequestDto
 import com.example.feature.auth.model.network.DeviceRequestDto
 import com.example.feature.auth.model.network.LoginRequestDto
 import com.example.feature.auth.model.network.LogoutRequestDto
@@ -61,6 +63,18 @@ class AccountRemoteRepositoryImpl @Inject constructor(
 
     override suspend fun updateDisplayName(displayName: String): Result<AuthUser, AuthError> =
         authCall({ it?.toUser() }) { api.updateMe(UpdateMeRequestDto(displayName)) }
+
+    override suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        deviceId: String,
+    ): Result<AuthGrant, AuthError> =
+        authCall({ it?.toGrant() }) {
+            api.changePassword(ChangePasswordRequestDto(currentPassword, newPassword, deviceId))
+        }
+
+    override suspend fun deleteAccount(password: String): EmptyResult<AuthError> =
+        authCall({ Unit }) { api.deleteMe(DeleteAccountRequestDto(password)) }
 
     override suspend fun registerDevice(
         deviceId: String,

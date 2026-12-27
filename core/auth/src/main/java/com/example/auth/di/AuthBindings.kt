@@ -8,6 +8,7 @@ import com.example.auth.mode.ModeChangeHook
 import com.example.auth.mode.ServerModeRepository
 import com.example.auth.mode.ServerModeRepositoryImpl
 import com.example.auth.session.AccountActions
+import com.example.auth.session.AccountSecurity
 import com.example.auth.session.AccountService
 import com.example.auth.session.SessionManager
 import com.example.auth.session.SessionStateProvider
@@ -26,6 +27,9 @@ abstract class AuthBindings {
 
     @Binds
     abstract fun bindAccountActions(impl: AccountService): AccountActions
+
+    @Binds
+    abstract fun bindAccountSecurity(impl: AccountService): AccountSecurity
 
     @Binds
     abstract fun bindServerMode(impl: ServerModeRepositoryImpl): ServerModeRepository
