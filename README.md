@@ -10,7 +10,7 @@ A native Android app built with Jetpack Compose, showcasing a multi-module archi
 Around them:
 
 - **Chat.** An app-wide chat (a floating button with an unread badge) lets people create, search for and join rooms by name and message each other in real time. Push arrives while the app is in the background: FCM, Huawei HMS, and JPush for Xiaomi, OPPO, vivo, Honor and Meizu phones in mainland China.
-- **Relay server and sign in.** Chat runs on a small relay server in `server/chat-relay`. The server also provides **accounts**: sign in and registration, encrypted tokens with silent refresh, and fingerprint sign-in. On first launch the app asks whether that server is running. Without it, the app works with no sign in and chat stays on the device. Staging and release builds reach the server only over TLS and **pin its public key**; debug builds allow plain HTTP to a server on the local network only.
+- **Relay server and sign in.** Chat runs on a small relay server in `server/chat-relay`. The server also provides **accounts**: sign in and registration, encrypted tokens with silent refresh, and fingerprint sign-in. With Redis it runs as **several instances** behind a load balancer: Redis pub/sub carries each message to the sockets on the other instances, and a durable Redis stream queues the pushes. Debug builds ask on first launch whether that server is running; without it, the app works with no sign in and chat stays on the device. Staging and release builds reach the server only over TLS and **pin its public key**; debug builds allow plain HTTP to a server on the local network only.
 - **Assistant.** An app-wide in-app assistant (a second floating button) understands free-form requests such as "help me look for business starting with ab" and drives every feature. The same functions are exposed to system agents through Jetpack **AppFunctions**.
 - **Settings.** A settings screen, opened from the gear in every top bar, collects the server, account and video options.
 
@@ -33,7 +33,7 @@ More screens are in the [screenshots gallery](docs/screenshots.md).
 | API keys, endpoints and permissions | [docs/configuration.md](docs/configuration.md) |
 | Requirements and library versions | [docs/tech-stack.md](docs/tech-stack.md) |
 | Running the tests, test approach and coverage | [docs/testing.md](docs/testing.md) |
-| The relay server: API, tokens, rate limits, Postgres and Redis | [server/chat-relay/README.md](server/chat-relay/README.md) |
+| The relay server: API, tokens, rate limits, Postgres and Redis, running several instances | [server/chat-relay/README.md](server/chat-relay/README.md) |
 | Refreshing the screenshots and clips | [docs/screenshots/README.md](docs/screenshots/README.md) |
 
 ## Modules
@@ -67,7 +67,7 @@ MyApplication/
     ├── feature-business-api/# Business contract: BusinessRoute, typed BusinessRequest, BusinessQueries + BusinessSummary
     └── feature-video-api/   # Video contract: VideoRoute, typed VideoRequest (open feed, set autoplay), VideoAutoplayChoice
 server/
-└── chat-relay/              # Node/TypeScript server: accounts and tokens, chat WebSocket, Postgres or SQLite, Redis or memory, FCM/HMS/JPush push
+└── chat-relay/              # Node/TypeScript server: accounts and tokens, chat WebSocket, Postgres or SQLite, Redis or memory, several instances over Redis pub/sub, FCM/HMS/JPush push
 ```
 
 Features never depend on each other: they share contracts through their `-api` modules, and the build enforces the module rules. Every use case is a `FlowUseCase`, and ViewModels handle each of its outputs (progress, success, failure); plain checks are util functions rather than use cases. See [docs/architecture.md](docs/architecture.md) for the patterns, the rules, the Gradle setup and the core modules.
@@ -135,12 +135,22 @@ The log then shows `auth=anonymous`. This mode works with the SQLite store only,
 
 For a phone on USB or the same Wi-Fi, troubleshooting, things to try and resetting, see [Testing locally with the relay server](docs/features/chat.md#testing-locally-with-the-relay-server).
 
+**Several server instances.** With Postgres and Redis, two relay instances can run behind nginx (round robin, no sticky sessions) with Docker:
+
+```
+cd server/chat-relay
+JWT_SECRET=$(openssl rand -base64 48) docker compose --profile cluster up --build   # the app's debug build talks to :8080 as before
+```
+
+Each instance holds its own sockets. Redis keeps presence (which instance holds whose sockets) and carries each message once per other instance holding a member; sign out, rename and account deletion reach every instance. A message lost between instances is always stored first: the instances notice the gap and tell the affected apps which rooms to sync again (the `resync` frame, protocol v5). Needs one Redis node (6.2+) or Sentinel, not Redis Cluster. Details: [server README, Several instances](server/chat-relay/README.md#several-instances).
+
 ## Testing
 
 ```
 ./gradlew testDebugUnitTest :build-logic:convention:test   # JVM unit and UI tests, module rules
 ./gradlew :app:connectedDebugAndroidTest                   # instrumented tests on a device
 cd server/chat-relay && npm test                           # relay server
+REDIS_URL=redis://localhost:6379 npm test                  # also the Redis tests (sessions, presence, pub/sub, push stream)
 ```
 
 All the test kinds, reports and how the tests are written: [docs/testing.md](docs/testing.md).

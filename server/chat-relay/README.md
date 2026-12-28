@@ -14,9 +14,10 @@ The server behind the app's accounts and chat (`features/feature-auth`, `feature
 - in production, serves only over TLS (its own certificate, or behind a TLS proxy) and refuses plain HTTP; see
   [TLS](#tls). The app pins the server's public key.
 
-The wire protocol (v4) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. Older apps keep
-working: v2 apps just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`), and only a hello that says
-v >= 4 gets the v4 `welcome` (see [Retries](#retries-and-idempotency)).
+The wire protocol (v5) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. Older apps keep
+working: v2 apps just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`), only a hello that says
+v >= 4 gets the v4 `welcome` (see [Retries](#retries-and-idempotency)), and only v5 apps get `resync` (older ones are
+resynced with hints or a reconnect, see [Several instances](#several-instances)).
 
 ## Fan-out
 
@@ -31,19 +32,65 @@ cursor. Live delivery happens right after the message is stored, and depends on 
 The sender's other sockets get the message too. Silent pushes go to FCM and HMS installs only (JPush always shows a
 notification), and only when every socket of the user said which install it is (`hello.deviceId`).
 
-Pushes leave the sender's path: they go to an in-process queue, so a slow push service doesn't hold up the sender's
-next frame. A push is best effort; anything it doesn't deliver arrives with the next sync. Room membership for fan-out
+Pushes leave the sender's path: they go to a queue (a Redis stream shared by the instances, else in-process), so a
+slow push service doesn't hold up the sender's next frame. A push is best effort; anything it doesn't deliver arrives
+with the next sync. Room membership for fan-out
 comes from a cache (a Redis set per room, else memory) kept in step on join, leave and hello.
 
 A sync answers each room with at most 200 messages, the newest, followed by `sync_done {upToSeq, truncated,
 oldestSeq}`. The app resumes from `upToSeq` and loads what a truncated sync left out with `history {beforeSeq}` when
 the user scrolls back. A socket that stops reading (over 1 MiB unsent) is dropped; the app reconnects and syncs.
 
+## Several instances
+
+With `REDIS_URL` set, any number of server processes can run behind a load balancer that passes WebSockets through.
+No sticky sessions: any instance takes any socket. Each instance holds its own sockets; Redis connects them:
+
+| Redis | What for |
+|---|---|
+| `relay:instances` sorted set | Each instance's heartbeat (every 5 s, Redis server time). Silent for 20 s: dead, and its sockets stop counting |
+| `presence:{userId}` hash | The user's sockets: `{instanceId}\|{connId}` → install id. Read once per message for all the room's members |
+| `relay:inst:{instanceId}` channel | Messages for the sockets on that instance |
+| `relay:all` channel | Sign out (one session, everywhere, all but one), rename, account deleted, resync: every instance acts on its own sockets |
+| `relay:push` stream, group `pushers` | Push jobs, run once by any instance; `relay:push:dead` keeps the ones that failed 5 times |
+
+**A message.** The instance that took the `send` stores it, acks it, and delivers it to its own sockets. It then reads
+presence for the room's members and publishes one `deliver` event per *other* instance holding any of their sockets,
+with the list of those users. That instance sends each of its sockets the message, or a `room_hint` in a large room
+it isn't showing: the same rule as for a single process, applied where the socket's state is. A 5,000-member room on
+4 instances is 3 publishes. Push decisions count sockets on every live instance ("connected somewhere").
+
+**Lost events.** Pub/sub is at most once, and the app moves a room's sync watermark on live messages, so a message
+lost between instances could stay missing even after the next sync. The message itself is always stored first, so
+the instances find out what may have been missed and tell the sockets:
+
+- each instance pings its own channel every 2 s. When its subscription connection drops (even for a moment: it
+  reconnects within milliseconds, and what was published meanwhile is gone) or the pings stop coming back for 10 s,
+  events may be lost (`/readyz` fails meanwhile); at the next ping that comes back it resyncs its sockets from the
+  last good one;
+- an instance whose publish fails (or that couldn't read presence) asks every instance, at its next publish that
+  works, to resync from the time of the failure;
+- a resync reads which of its sockets' rooms got messages since then (minus 5 s for clock skew) and tells each socket
+  in the form its app understands: v5 apps get one `resync {rooms: [{roomId, fromSeq}]}` and sync those rooms from
+  before `fromSeq`; v3/v4 apps get a `room_hint` per message (at most 50 per room); older apps have their socket
+  closed (1012) and sync when they reconnect.
+
+**Pushes.** Jobs go to the `relay:push` stream; each instance reads it as one consumer of the `pushers` group and
+acknowledges a job once sent. A job an instance took and never acknowledged (it died) is taken over by another after
+60 s, so a push can go out twice, never zero times; a job that failed 5 times moves to `relay:push:dead`. If the stream
+can't be written, the job runs on the instance that queued it.
+
+Needs Redis 6.2 or later, one node (or Sentinel): the Lua scripts use several keys at once, which Redis Cluster
+only allows within one hash slot.
+
+Try it: `JWT_SECRET=$(openssl rand -base64 48) docker compose --profile cluster up --build` runs two instances behind
+nginx on `:8080`.
+
 ## Modes: production services when present, local stand-ins otherwise
 
 Each piece of infrastructure is used only when it is configured **and** its npm package loaded (they are
 `optionalDependencies`). Otherwise the server falls back to a local stand-in, so `npm run dev` works with nothing
-installed. The startup log says which mode each piece runs in, e.g. `Modes: db=sqlite redis=memory jwt=mock push=disabled auth=required`.
+installed. The startup log says which mode each piece runs in, e.g. `Modes: db=sqlite redis=memory cluster=single jwt=mock push=disabled auth=required`.
 `/readyz` reports the same and pings Postgres and Redis.
 
 | Piece | Production (when set) | Fallback | What the fallback can't do |
@@ -53,6 +100,8 @@ installed. The startup log says which mode each piece runs in, e.g. `Modes: db=s
 | Rate limits | Redis sliding window (Lua) | In-memory; each key keeps its own window, so cleaning up idle keys never cuts a 15-minute or 1-hour count short | Limits shared across processes |
 | Message `seq` | Redis `INCR` per room, seeded from the database's `last_seq`; the database keeps the final value | In-memory counter seeded the same way | Several processes |
 | Room members (fan-out cache) | A Redis set per room, updated on join and leave, expiring after 5 minutes | In-memory cache; expired rooms are dropped every 1,000 reads | Several processes |
+| Delivery between instances | Redis pub/sub and presence, see [Several instances](#several-instances) | This process's sockets only | Several processes |
+| Push queue | A Redis stream with a consumer group: durable, shared, at least once | In-process queue with 4 workers | Survive a restart (queued pushes are lost; messages aren't) |
 | Access tokens | HS256 JWT (`JWT_SECRET` of at least 32 bytes, `jose`) | Unsigned mock tokens (`mock.<payload>.unsigned`): anyone can forge one | Anything real. **Refused when `NODE_ENV=production`** |
 
 Every process also caches token versions for 30 s in front of Redis or the memory store, holding at most 10,000 users
@@ -70,7 +119,7 @@ Requires Node 22.13+ (for the built-in `node:sqlite`).
 npm install
 cp .env.example .env    # optional: port, database path, tokens, push credentials
 npm run dev             # REST on http://localhost:8080/v1, WebSocket on ws://localhost:8080/ws
-npm test
+npm test                # with REDIS_URL set, also the Redis tests (sessions, presence, pub/sub, push stream)
 
 # In another terminal: a second chat user that signs in (or registers), joins a room and sends what you type
 npm run peer -- --room "Test" --name Alex
@@ -109,7 +158,7 @@ docker compose up -d                       # postgres:17 and redis:7
 #   JWT_SECRET=<openssl rand -base64 48>
 npm run db:migrate                         # schema + partitions; safe to run again
 npm run dev                                # Modes: db=postgres redis=redis jwt=jose ...
-REDIS_URL=redis://localhost:6379 npm test  # also runs the session tests against Redis
+REDIS_URL=redis://localhost:6379 npm test  # also runs the session and cluster tests against Redis
 ```
 
 ## Schema and partitions
@@ -234,6 +283,7 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 | `SCRYPT_COST` | `32768` | scrypt N |
 | `LARGE_ROOM_MEMBERS` | `200` | Rooms with more members get `room_hint` frames instead of messages, and coalesced notifications. See [Fan-out](#fan-out) |
 | `PUSH_COALESCE_MS` | `60000` | In a large room, offline members get at most one notification per this many ms |
+| `INSTANCE_ID` | random | This process's name among the instances sharing Redis: the prefix of its presence and channel id (which gets a new random part on every start, so a crashed process's sockets never come back to life) and its push consumer name |
 
 ## TLS
 
@@ -336,9 +386,9 @@ through JPush, which routes each push through that brand's own channel; see
   limited. Private rooms are a planned feature of their own: an owner per room, invites (a link or code) as the only
   way in, private rooms left out of search, and owners able to remove members. Room ids would then stop being the
   name, so two private rooms could share one.
-- A single process holds the online connections. Postgres, Redis sessions, rate limits, `seq` and the member cache
-  already work across processes, but running several still needs: presence in Redis (which installs are connected
-  anywhere, for the push decisions), a shared pub/sub (e.g. Redis) to deliver each message to sockets on other
-  instances, and a durable push queue (e.g. a Redis stream) in place of the in-process one.
+- Several instances need one Redis node (or Sentinel), not Redis Cluster; see [Several instances](#several-instances).
+  Without Redis, one process holds every connection.
+- `sentAt` is increasing per instance, not across them (clock skew). Order is by `seq`; apps before v2, which sync by
+  time, could miss a message stored by another instance.
 - No email verification or password reset ("forgot password"): both need an email provider. Signed-in users can change
   their password and delete their account. A real deployment adds both, plus breached-password checks.

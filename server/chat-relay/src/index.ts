@@ -4,8 +4,8 @@ import { createRelay } from "./server.js";
 
 const config = loadConfig();
 const relay = await createRelay(config);
-const { db, redis, jwt, push } = relay.modes;
-console.log(`Modes: db=${db} redis=${redis} jwt=${jwt} push=${push} auth=${config.authRequired ? "required" : "anonymous"}`);
+const { db, redis, cluster, jwt, push } = relay.modes;
+console.log(`Modes: db=${db} redis=${redis} cluster=${cluster} jwt=${jwt} push=${push} auth=${config.authRequired ? "required" : "anonymous"}`);
 if (config.yelpApiKey === undefined) console.log("Yelp: no YELP_API_KEY; only debug builds of the app have a key of their own");
 
 await relay.app.listen({ port: config.port, host: "0.0.0.0" });

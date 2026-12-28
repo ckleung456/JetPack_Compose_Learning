@@ -15,6 +15,10 @@ export interface PushQueue {
   enqueue(job: PushJob): void;
   /** Resolves when every job queued so far has run (shutdown, tests). */
   drain(): Promise<void>;
+  /** Starts taking jobs, for a queue shared with other instances. */
+  start?(): Promise<void>;
+  /** Stops taking jobs and waits for those running. */
+  stop?(): Promise<void>;
 }
 
 export interface MemoryPushQueueOptions {

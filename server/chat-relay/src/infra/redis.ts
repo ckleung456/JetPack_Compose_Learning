@@ -7,15 +7,36 @@ export interface RedisLike {
   quit(): Promise<unknown>;
 }
 
+/**
+ * A full client: also any command by name (streams, PUBLISH), connection events, and a second connection of its own.
+ * Subscribing and blocking reads need one: a subscribed connection runs nothing else, and a blocking read holds its
+ * connection until it returns.
+ */
+export interface RedisClient extends RedisLike {
+  call(command: string, ...args: (string | number)[]): Promise<unknown>;
+  /** A new connection with the same options; connect it with [connectDuplicate]. */
+  duplicate(): RedisConnection;
+  on(event: "ready" | "close" | "error", listener: (...args: unknown[]) => void): unknown;
+}
+
+/** A connection made by [RedisClient.duplicate]. */
+export interface RedisConnection extends RedisClient {
+  connect(): Promise<void>;
+  disconnect(reconnect?: boolean): void;
+  subscribe(...channels: string[]): Promise<unknown>;
+  on(event: "message", listener: (channel: string, message: string) => void): unknown;
+  on(event: "ready" | "close" | "error", listener: (...args: unknown[]) => void): unknown;
+}
+
 interface RedisCtor {
-  new (url: string, options: Record<string, unknown>): RedisLike & { connect(): Promise<void>; disconnect(): void };
+  new (url: string, options: Record<string, unknown>): RedisConnection;
 }
 
 /**
  * A connected client when REDIS_URL is set, `ioredis` is installed and the server answers; otherwise null, and the
  * caller uses the in-memory stand-ins (single process only). Production treats a configured-but-broken Redis as fatal.
  */
-export async function connectRedis(url: string | undefined, production: boolean): Promise<RedisLike | null> {
+export async function connectRedis(url: string | undefined, production: boolean): Promise<RedisClient | null> {
   if (!url) return null;
   const mod = await tryImport<{ default?: RedisCtor; Redis?: RedisCtor }>("ioredis");
   const Redis = mod?.default ?? mod?.Redis;
@@ -28,6 +49,8 @@ export async function connectRedis(url: string | undefined, production: boolean)
   try {
     await client.connect();
     await client.ping();
+    // ioredis emits "error" on every failed reconnect; without a listener Node treats it as uncaught.
+    client.on("error", (e) => console.warn(`redis: ${(e as Error).message}`));
     return client;
   } catch (e) {
     client.disconnect();
@@ -35,4 +58,15 @@ export async function connectRedis(url: string | undefined, production: boolean)
     console.warn(`Redis unreachable (${(e as Error).message}); using in-memory sessions/limits/sequences`);
     return null;
   }
+}
+
+/**
+ * Opens a second connection to the same server ([RedisClient.duplicate]), for subscribing or blocking reads. It
+ * reconnects by itself (ioredis also subscribes again to what it was subscribed to).
+ */
+export async function connectDuplicate(client: RedisClient, name: string): Promise<RedisConnection> {
+  const conn = client.duplicate();
+  conn.on("error", (e) => console.warn(`redis (${name}): ${(e as Error).message}`));
+  await conn.connect();
+  return conn;
 }

@@ -134,6 +134,13 @@ interface ChatDao {
     @Query("SELECT EXISTS(SELECT 1 FROM chat_messages WHERE roomId = :roomId AND seq = :seq)")
     suspend fun hasSeq(roomId: String, seq: Long): Boolean
 
+    /** Moves the room's sync watermark down to [seq] (never up): messages after it may be missing. */
+    @Query(
+        "UPDATE chat_rooms SET syncedSeq = CASE WHEN syncedSeq IS NULL OR syncedSeq > :seq THEN :seq ELSE syncedSeq END " +
+            "WHERE roomId = :roomId"
+    )
+    suspend fun lowerSyncedSeq(roomId: String, seq: Long)
+
     /** Moves the room's sync watermark up to [seq] (never down). */
     @Query("UPDATE chat_rooms SET syncedSeq = MAX(COALESCE(syncedSeq, 0), :seq) WHERE roomId = :roomId")
     suspend fun advanceSyncedSeq(roomId: String, seq: Long)

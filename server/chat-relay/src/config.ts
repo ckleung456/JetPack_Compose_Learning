@@ -49,6 +49,11 @@ export interface Config {
   largeRoomMembers: number;
   /** In a large room, offline members get at most one notification per this many ms. */
   pushCoalesceMs: number;
+  /**
+   * This process's name among the server instances sharing one Redis: the prefix of its id in presence and pub/sub
+   * (which also gets a random part per start), and its name as a push consumer. Default: random.
+   */
+  instanceId?: string;
 }
 
 const blankToUndefined = (v: string | undefined) => (v && v.trim() ? v.trim() : undefined);
@@ -86,5 +91,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     scryptCost: int(env.SCRYPT_COST, 1 << 15),
     largeRoomMembers: int(env.LARGE_ROOM_MEMBERS, 200),
     pushCoalesceMs: nonNegativeInt(env.PUSH_COALESCE_MS, 60_000),
+    instanceId: blankToUndefined(env.INSTANCE_ID),
   };
 }

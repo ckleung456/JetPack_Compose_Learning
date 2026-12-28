@@ -29,6 +29,13 @@ export type RoomCursor = { roomId: string } & SyncCursor;
  * One room's sync answer. [lastSeq]: the room's last_seq read together with [messages]. [truncated]: more messages
  * matched than the limit; [messages] are the newest of them.
  */
+/** One room of [userId]'s with messages a resync is about: their seqs, ascending (the first [limit] of them). */
+export interface MissedRoom {
+  userId: string;
+  roomId: string;
+  seqs: number[];
+}
+
 export interface RoomSync {
   roomId: string;
   lastSeq: number;
@@ -76,6 +83,12 @@ export interface ChatStore {
   syncRooms(userId: string, cursors: RoomCursor[], limit: number): Promise<RoomSync[]>;
   /** Messages before [beforeSeq], oldest first: the newest [limit] of them. */
   messagesBefore(roomId: string, beforeSeq: number, limit: number): Promise<MsgFrame[]>;
+  /**
+   * For each of [userIds] and each room they are in, the seqs of the messages stored there at or after [sinceMs]
+   * (server time), ascending, at most [limit] per room. Rooms with none are left out. After a gap in delivery between
+   * server instances: what the users' sockets here may have missed.
+   */
+  missedSince(userIds: string[], sinceMs: number, limit: number): Promise<MissedRoom[]>;
   /** Which of [userIds] belong to deleted accounts. */
   deletedAmong(userIds: string[]): Promise<Set<string>>;
   /** Per room of [roomIds], the deleted accounts that were in it when they were deleted (rooms with none left out). */

@@ -11,6 +11,7 @@ import type {
   RoomCursor,
   RoomSync,
   Stores,
+  MissedRoom,
   SyncCursor,
   User,
   UserStore,
@@ -238,6 +239,27 @@ class PgChatStore implements ChatStore {
     if (userIds.length === 0) return new Set();
     const { rows } = await this.pool.query("SELECT user_id FROM deleted_users WHERE user_id = ANY($1::uuid[])", [userIds]);
     return new Set(rows.map((r) => r.user_id as string));
+  }
+
+  async missedSince(userIds: string[], sinceMs: number, limit: number): Promise<MissedRoom[]> {
+    if (userIds.length === 0) return [];
+    // The recent messages of the users' rooms (messages_room_sent per room), numbered per room to keep [limit].
+    const { rows } = await this.pool.query(
+      `SELECT rm.user_id, m.room_id, m.seq FROM (
+         SELECT room_id, seq, ROW_NUMBER() OVER (PARTITION BY room_id ORDER BY seq) AS n
+         FROM messages
+         WHERE sent_at >= $2 AND room_id IN (SELECT room_id FROM room_members WHERE user_id = ANY($1::uuid[]))
+       ) m JOIN room_members rm ON rm.room_id = m.room_id AND rm.user_id = ANY($1::uuid[])
+       WHERE m.n <= $3 ORDER BY m.room_id, m.seq`,
+      [userIds, sinceMs, limit]
+    );
+    const result = new Map<string, MissedRoom>();
+    for (const r of rows) {
+      const key = `${r.user_id}\u0000${r.room_id}`;
+      if (!result.has(key)) result.set(key, { userId: r.user_id, roomId: r.room_id, seqs: [] });
+      result.get(key)!.seqs.push(Number(r.seq));
+    }
+    return [...result.values()];
   }
 
   async deletedSendersIn(roomIds: string[]): Promise<Map<string, string[]>> {
