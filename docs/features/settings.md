@@ -7,7 +7,7 @@ assistant opens it too ("open settings").
 
 | Section | What it holds |
 | --- | --- |
-| Server & account | **Use the local server** (on: sign in and chat through the server; off: no sign in, chat stays on the device). Turning it on checks the server first; turning it off asks, because it signs out on this device. **Fingerprint sign-in** (server mode, signed in, and a device with a strong biometric only). **Signed in as …** with **Sign out**, **Sign out of all devices**, **Change password** and **Delete account**. See [Auth](auth.md#change-password-and-delete-account). |
+| Server & account | **Use the local server**, debug builds only (on: sign in and chat through the server; off: no sign in, chat stays on the device). Turning it on checks the server first; turning it off asks, because it signs out on this device. Staging and release always use the server and don't show it. **Fingerprint sign-in** (server mode, signed in, and a device with a strong biometric only). **Signed in as …** with **Sign out**, **Sign out of all devices**, **Change password** and **Delete account**. See [Auth](auth.md#change-password-and-delete-account). |
 | Videos | **Autoplay** and the **Playback engine**: the same saved settings as the feed's own settings sheet and the assistant. See [Videos](videos.md). |
 
 | Without the server | Signed in | Turning the server off |
@@ -36,7 +36,7 @@ app               ── provides LocalShellActions(openSettings) and registers 
   shell (sign in) and the settings screen itself (`showSettings = false`) don't show it. No screen had to change.
 - **Navigation.** `SettingsRoute.Settings` (in `feature-settings-api`) is pushed onto the current tab's back stack, like
   the chat screens. Opening it while it's already showing does nothing.
-- **Assistant.** `AppDestination.SETTINGS` is an `open_feature` destination. Settings commands (`set_server_mode`) wait
+- **Assistant.** `AppDestination.SETTINGS` is an `open_feature` destination. Settings commands (`set_server_mode`, registered in debug builds only) wait
   in the bus's SETTINGS slot until the Server & account section's ViewModel takes them, then report their outcome.
 
 ## Tests

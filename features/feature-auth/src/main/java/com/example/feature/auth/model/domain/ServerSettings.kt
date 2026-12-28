@@ -21,6 +21,7 @@ data class ServerSettings(
     val serverUrl: String,
     val email: String?,
     val biometric: BiometricSetting,
+    val showServerOption: Boolean = true, // Debug only: staging and release always use the server, so Settings doesn't offer the switch
 )
 
 @Immutable

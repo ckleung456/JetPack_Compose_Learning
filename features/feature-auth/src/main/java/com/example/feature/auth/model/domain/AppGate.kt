@@ -28,4 +28,7 @@ sealed interface ServerModeError : Error {
     data class Unreachable(val serverUrl: String, val insecure: Boolean = false) : ServerModeError
 
     data object NotAServerModeCommand : ServerModeError
+
+    /** No-server mode was asked for in staging or release, which always use the server. */
+    data object ServerOnly : ServerModeError
 }

@@ -10,11 +10,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * [pins] are SHA-256 hashes of the server's public key (`sha256/<base64>`), the live key first, then a spare that
  * isn't served yet: when the live key must be replaced, the server switches to the spare and installed apps keep
  * working. See docs/features/auth.md, "TLS and certificate pinning".
+ *
+ * [serverOnly]: staging and release always use the server. There's no server question, no no-server mode, and no
+ * server option in Settings or the assistant. Only debug can choose, so both modes can be tried there.
  */
 data class ServerConfig(
     val apiBaseUrl: String, // REST API base URL, ending with "/"
     val webSocketUrl: String,
     val pins: List<String>,
+    val serverOnly: Boolean = false,
 ) {
     companion object {
         fun parsePins(value: String): List<String> =

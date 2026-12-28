@@ -51,9 +51,10 @@ fun AuthFormScaffold(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
+    banner: @Composable () -> Unit = {}, // Sticky above the form: it stays while the form scrolls.
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Scaffold(modifier = modifier) { padding ->
+    Scaffold(modifier = modifier, topBar = banner) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()

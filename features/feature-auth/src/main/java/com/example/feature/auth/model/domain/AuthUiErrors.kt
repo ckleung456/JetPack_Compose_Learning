@@ -16,6 +16,13 @@ data class FormErrors(
     val form: UiText? = null,
 )
 
+/**
+ * No connection to the server, or one that couldn't be verified. The sign-in screens show these in their connection
+ * banner instead of under the form.
+ */
+fun Error.isConnectionProblem(): Boolean =
+    this == AuthError.Network || this == AuthError.InsecureConnection
+
 fun Error.toFormErrors(isRegistration: Boolean): FormErrors = when (this) {
     is AuthError.Validation -> when (field) {
         AuthField.EMAIL -> FormErrors(email = UiText.StringResource(R.string.auth_error_email))

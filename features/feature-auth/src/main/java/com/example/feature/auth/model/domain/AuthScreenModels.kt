@@ -6,6 +6,8 @@ import javax.crypto.Cipher
 
 enum class BiometricPurpose { ENROLL, SIGN_IN }
 
+enum class ConnectionBanner { SHOWN, RETRYING }
+
 @Immutable
 data class LoginState(
     val email: String = "",
@@ -16,6 +18,7 @@ data class LoginState(
     val errors: FormErrors = FormErrors(),
     val biometricEmail: String? = null,
     val isBiometricOfferShown: Boolean = false,
+    val connectionBanner: ConnectionBanner? = null,
 )
 
 sealed interface LoginAction {
@@ -28,6 +31,7 @@ sealed interface LoginAction {
     data object OnEnableBiometricClick : LoginAction
     data object OnDeclineBiometricClick : LoginAction
     data class OnBiometricResult(val result: BiometricPromptResult) : LoginAction
+    data object OnRetryConnection : LoginAction
 }
 
 sealed interface LoginEvent {
@@ -45,6 +49,7 @@ data class RegisterState(
     val canSubmit: Boolean = false,
     val errors: FormErrors = FormErrors(),
     val isBiometricOfferShown: Boolean = false,
+    val connectionBanner: ConnectionBanner? = null,
 )
 
 sealed interface RegisterAction {
@@ -57,6 +62,7 @@ sealed interface RegisterAction {
     data object OnEnableBiometricClick : RegisterAction
     data object OnDeclineBiometricClick : RegisterAction
     data class OnBiometricResult(val result: BiometricPromptResult) : RegisterAction
+    data object OnRetryConnection : RegisterAction
 }
 
 sealed interface RegisterEvent {

@@ -2,7 +2,16 @@
 
 [← Back to README](../../README.md)
 
-On first launch the app asks **"Have you started the local server?"**:
+What happens on first launch depends on the build:
+
+| | Debug | Staging and release |
+|---|---|---|
+| First launch | Asks **"Have you started the local server?"** | No question: server mode is saved at once and **Sign in** opens, also offline |
+| No-server mode | **No** on the question, or later in Settings or through the assistant | Doesn't exist; a request for it is refused |
+| Server option in **Settings › Server & account** | The **Use the local server** switch | Not shown |
+| Assistant "switch to local mode" | Offered | Not registered |
+
+In debug:
 
 - **Yes.** The app checks that the relay server answers (`GET /healthz`, 4 s timeout). If it does, the app uses it.
   Sign in or create an account, then the usual tabs. If the server can't be reached, the dialog says so and offers
@@ -12,6 +21,29 @@ On first launch the app asks **"Have you started the local server?"**:
 
 The answer is remembered. Change it later in **Settings › Server & account** (the gear in every top bar, see
 [Settings](settings.md)), or ask the assistant ("switch to local mode", "use server mode").
+
+The build type sets `ServerConfig.serverOnly` (`SERVER_ONLY` in `app/build.gradle.kts`): false for debug, true for
+staging and release. A no-server mode saved by an older install moves to server mode on launch, which runs the
+mode-change hooks (local chat data is cleared).
+
+### Connection banner
+
+**Sign in** and **Create account** check the server when they open. If it can't be reached (no network, the server
+down, or a certificate that doesn't match the pins), a sticky banner sits at the top: "Can't connect. Check your
+internet connection. **Retry**". It stays while the form scrolls and is announced by TalkBack.
+
+- **Retry** (a link after the sentence) checks again; it reads "Connecting…" meanwhile, and a second tap is ignored.
+- When the network comes back (offline to online), it checks again by itself. No polling: with the network up and the
+  server down, only **Retry** checks again.
+- A connection that works hides the banner. While checking on open nothing is shown, so a working server never flashes it.
+- A sign in or registration that fails for lack of a connection shows the banner instead of an error under the form,
+  and clears the same way.
+- The fingerprint prompt that opens by itself waits until the server can be reached: offline it could only fail.
+- An unverified server shows the same message; the cause is logged (`ServerConnection`).
+
+This works the same in every build, whenever the sign-in screens show.
+
+<img src="../screenshots/auth-connection-banner.png" width="200" alt="Sign in with the banner: Can't connect. Check your internet connection. Retry">
 
 In server mode, a new user taps **Create account** and enters a display name, an email and a password. The display
 name is their name in chat, used across the app and on every device they sign in on. The app then stays signed in
@@ -46,13 +78,15 @@ The server side is `server/chat-relay`. Its [README](../../server/chat-relay/REA
 
 ```
 app ──▶ AppRoot renders AppGateState from AuthGateViewModel
-          Splash · AskServerMode (ServerModeDialog) · SignIn (auth NavDisplay) · App (AppFeatureNavigation)
+          Splash · AskServerMode (ServerModeDialog, debug only) · SignIn (auth NavDisplay) · App (AppFeatureNavigation)
+          │      EnsureServerModeUseCase on launch: staging and release save server mode, no question
           │
 feature-auth ──▶ ObserveAppGateUseCase: mode + session + server check ──▶ AppGate (every gate rule is here)
           │      SetServerModeUseCase: health check before SERVER, sign out before LOCAL
           │      LoginRoot / RegisterRoot (MVI) ──▶ Login/RegisterUseCase ──▶ StagedSignIn (not active yet)
+          │                                     ├─▶ ServerConnectionWatcher ──▶ ObserveServerConnectionUseCase (banner)
           │                                     └─▶ BiometricEnrollmentFlow ──▶ CompleteSignInUseCase ──▶ SessionManager
-          │      Settings › Server & account (ServerSettingsSection) · AuthAssistantSkill
+          │      Settings › Server & account (ServerSettingsSection) · AuthAssistantSkill (debug only)
           └── DeviceRegistrar: server mode + signed in + push token ──▶ PUT /v1/devices/{deviceId}
 core:auth ──▶ ServerModeRepository (AppMode) · SessionManager · AccountService · BiometricCredentialStore
               AuthHeaderInterceptor · TokenAuthenticator · encrypted session store
@@ -85,7 +119,11 @@ Composables only render state and send actions. ViewModels hold state and turn a
 make the decisions:
 
 - `ObserveAppGateUseCase` decides what the app shows.
-- `SetServerModeUseCase` decides whether a switch is allowed. It returns only the saved mode, not a screen.
+- `SetServerModeUseCase` decides whether a switch is allowed (never to no server in staging or release). It returns
+  only the saved mode, not a screen.
+- `EnsureServerModeUseCase` saves server mode on launch in staging and release.
+- `ObserveServerConnectionUseCase` decides when to check the server again (on open, Retry, the network coming back).
+  `ServerConnectionWatcher`, shared by the Login and Register ViewModels, turns that into the banner.
 - `BiometricOfferRule` decides whether to offer fingerprint sign-in.
 - `AuthValidation.canSubmitLogin` / `canSubmitRegister` decide whether a form can be sent (plain checks, not use cases).
 
@@ -290,26 +328,40 @@ issues a new certificate for the same key, like a production renewal: the pins s
     unset; switching to no server signs out first, and waits for a session that is still loading; a check cut short
     by a closed screen resets "checking"; the assistant command: `Progress`, then the switch (or "already") worded
     as the answer, or `Failed` with its error (unreachable, unverified, not a server-mode command, unexpected), and
-    the wording of each failure.
+    the wording of each failure. Staging and release: server mode saved on launch with no check, also offline, then
+    sign in; a saved no-server mode moved to the server; nothing saved when already in server mode or in debug;
+    no-server mode refused with nobody signed out; the server-mode command registered in debug only.
+  - `ObserveServerConnectionUseCaseTest`: a reachable server checked once; an unreachable one checked again when the
+    network comes back and not before (no polling); offline from the start; starting unreachable after a failed
+    request; an unverified server. `ServerConnectionWatcherTest`: nothing shown while checking on open; a check that
+    throws still offers Retry; a failed request shows the banner with no check until the network is back; starting
+    again replaces the running watch.
   - `AuthUseCasesTest`: staging before the session starts, validation before any network call, the device id, the
     offer rule, turning fingerprint sign-in off and on.
   - `LoginViewModelTest`: the offer before the session starts, enrollment saving the password, declining, a cancelled
     prompt, the automatic prompt once (also after process death), a cancelled sign-in prompt, changed fingerprints, a
-    password changed elsewhere, and process death keeping everything but the password. `RegisterViewModelTest` covers
+    password changed elsewhere, and process death keeping everything but the password. The connection banner: none
+    for a reachable server, not even while it's checked; shown when it can't be reached and gone when the network is
+    back; Retry ("Connecting…", a second tap ignored, kept when the server is still down); a sign in that fails for
+    lack of a connection; an unverified server; the automatic fingerprint prompt waiting for the server. `RegisterViewModelTest` covers
     the same flow for registration, plus the Idempotency-Key: the same key on a retry and after process death, a new
-    key after editing the name or email, and the in-progress answer.
+    key after editing the name or email, and the in-progress answer, and the banner (on open, Retry, and a failed
+    registration showing it instead of a form error).
   - `AccountSecurityTest`: a password change keeps this device signed in with the new tokens, deletes the old saved
     password and asks for re-enrollment, changes nothing on a wrong current password, and checks the new one's length
     first; the re-enrollment saves the new password; deleting signs out and deletes fingerprint sign-in, and a wrong
     password or no connection changes nothing. The settings ViewModel: errors on the right field, the prompt after a
-    change, a cancelled prompt, deletion ending the session, and the assistant's mode switch (busy while it runs, its
+    change, a cancelled prompt, deletion ending the session, the server switch offered in debug only, and the assistant's mode switch (busy while it runs, its
     answer or failure reported).
   - `AuthRemoteRepositoryImplTest` (MockWebServer): the wire format, error codes, and the `Idempotency-Key` header.
-  - Compose (Robolectric): the screens, the fingerprint button and offer, `ServerModeDialog`, the settings section.
+  - Compose (Robolectric): the screens, the fingerprint button and offer, `ServerModeDialog`, the settings section
+    (no server option outside debug), and the connection banner with its Retry link on both screens.
   - The biometric tests use a `FakeBiometricStore`. The Keystore and the system prompt need a device.
 - **`app`** (JVM): `AuthGateViewModelTest`: a fresh install asks instead of staying on the splash; saved answers
   open straight through; checking, then sign in, then the app once signed in elsewhere; unreachable, retry and continue
-  without; following Settings, the assistant and a session ending; a loading session; a second tap ignored.
+  without; following Settings, the assistant and a session ending; a loading session; a second tap ignored. Staging
+  and release: sign in with no question or check, also offline; the app when signed in, with no check; a request for
+  no-server mode ignored.
 - **`app`** (instrumented): `SignedInRule` chooses server mode and signs a test account in before the activity starts.
   `ServerModeGateTest` (with `ServerModeRule`) answers the first-launch question with No and opens Settings from the
   gear.

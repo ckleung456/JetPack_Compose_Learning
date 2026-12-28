@@ -1,5 +1,6 @@
 package com.example.feature.auth.ui
 
+import com.example.feature.auth.model.domain.ConnectionBanner
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.example.auth.model.AuthError
@@ -53,6 +54,7 @@ class LoginViewModelTest {
             graph.observeBiometric(),
             graph.prepareBiometricSignIn(),
             graph.biometricSignIn(),
+            graph.connectionWatcher(),
         )
     }
 
@@ -233,6 +235,91 @@ class LoginViewModelTest {
             }
             again.events.test { expectNoEvents() }
         }
+
+    @Test
+    fun `a reachable server shows no banner, not even while it's checked`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val vm = viewModel { health.gate = gate }
+        assertNull(vm.state.value.connectionBanner)
+
+        gate.complete(Unit)
+        assertNull(vm.state.value.connectionBanner)
+        assertEquals(1, graph.health.checks)
+    }
+
+    @Test
+    fun `no server shows the sticky banner, and it goes once the network is back`() = runTest {
+        val vm = viewModel { health.reachable = false }
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+
+        graph.health.reachable = true
+        graph.network.state.value = false
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner) // offline: nothing to retry yet
+        graph.network.state.value = true
+
+        assertNull(vm.state.value.connectionBanner)
+        assertEquals(2, graph.health.checks)
+    }
+
+    @Test
+    fun `retry checks again, says connecting meanwhile, and hides the banner on success`() = runTest {
+        val vm = viewModel { health.reachable = false }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        graph.health.gate = gate
+        graph.health.reachable = true
+
+        vm.onAction(LoginAction.OnRetryConnection)
+        assertEquals(ConnectionBanner.RETRYING, vm.state.value.connectionBanner)
+        vm.onAction(LoginAction.OnRetryConnection) // ignored while it checks
+        assertEquals(2, graph.health.checks)
+
+        gate.complete(Unit)
+        assertNull(vm.state.value.connectionBanner)
+    }
+
+    @Test
+    fun `retry with the server still down keeps the banner`() = runTest {
+        val vm = viewModel { health.reachable = false }
+
+        vm.onAction(LoginAction.OnRetryConnection)
+
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+        assertEquals(2, graph.health.checks)
+    }
+
+    @Test
+    fun `a sign in that fails for lack of a connection shows the banner, not a form error`() = runTest {
+        val vm = viewModel()
+        graph.remote.error = AuthError.Network
+        vm.fill()
+        vm.onAction(LoginAction.OnSubmit)
+
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+        assertNull(vm.state.value.errors.form)
+        assertTrue(vm.state.value.canSubmit)
+    }
+
+    @Test
+    fun `an unverified server shows the same banner`() = runTest {
+        val vm = viewModel { health.insecure = true }
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+    }
+
+    @Test
+    fun `the fingerprint prompt waits until the server can be reached`() = runTest {
+        val vm = viewModel(biometricCapable = true) {
+            health.reachable = false
+            enroll("sam@example.test", "secret-123")
+        }
+        vm.events.test {
+            expectNoEvents()
+
+            graph.health.reachable = true
+            vm.onAction(LoginAction.OnRetryConnection)
+
+            assertEquals(BiometricPurpose.SIGN_IN, (awaitItem() as LoginEvent.ShowBiometricPrompt).purpose)
+        }
+    }
 
     @Test
     fun `cancelling the fingerprint prompt goes back to the password form`() = runTest {

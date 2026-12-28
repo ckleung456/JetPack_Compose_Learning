@@ -1,5 +1,8 @@
 package com.example.feature.auth.ui.register
 
+import com.example.feature.auth.ui.common.ServerConnectionWatcher
+import com.example.feature.auth.model.domain.isConnectionProblem
+import com.example.domain.Error
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,6 +36,7 @@ class RegisterViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val registerUseCase: RegisterUseCase,
     private val enrollment: BiometricEnrollmentFlow,
+    private val connection: ServerConnectionWatcher,
 ) : ViewModel() {
 
     companion object {
@@ -60,6 +64,13 @@ class RegisterViewModel @Inject constructor(
 
     private val _events = Channel<RegisterEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
+
+    init {
+        connection.banner
+            .onEach { banner -> _state.update { it.copy(connectionBanner = banner) } }
+            .launchIn(viewModelScope)
+        connection.start(viewModelScope)
+    }
 
     fun onAction(action: RegisterAction) {
         when (action) {
@@ -107,6 +118,8 @@ class RegisterViewModel @Inject constructor(
             is RegisterAction.OnBiometricResult -> step {
                 enrollment.onPromptResult(result = action.result)
             }
+
+            RegisterAction.OnRetryConnection -> connection.retry(viewModelScope)
         }
     }
 
@@ -146,10 +159,7 @@ class RegisterViewModel @Inject constructor(
                         password = current.password
                     ).collect { step -> handle(step) }
 
-                    is UseCaseOutputWithStatus.Failed -> setSubmitting(
-                        submitting = false,
-                        errors = output.error.toFormErrors(isRegistration = true)
-                    )
+                    is UseCaseOutputWithStatus.Failed -> fail(output.error)
                 }
             }
         }
@@ -184,10 +194,17 @@ class RegisterViewModel @Inject constructor(
             )
 
             BiometricEnrollmentStep.Done -> Unit
-            is BiometricEnrollmentStep.Failed -> setSubmitting(
-                submitting = false,
-                errors = step.error.toFormErrors(isRegistration = true)
-            )
+            is BiometricEnrollmentStep.Failed -> fail(step.error)
+        }
+    }
+
+    /** No connection goes to the banner, which retries when the network is back; anything else under the form. */
+    private fun fail(error: Error) {
+        if (error.isConnectionProblem()) {
+            setSubmitting(submitting = false, errors = FormErrors())
+            connection.onConnectionFailed(viewModelScope)
+        } else {
+            setSubmitting(submitting = false, errors = error.toFormErrors(isRegistration = true))
         }
     }
 

@@ -13,8 +13,12 @@ import com.example.feature.auth.model.domain.LoginAction
 import com.example.feature.auth.model.domain.LoginEvent
 import com.example.feature.auth.model.domain.LoginInput
 import com.example.feature.auth.model.domain.LoginState
+import com.example.feature.auth.model.domain.ServerConnection
+import com.example.feature.auth.model.domain.isConnectionProblem
 import com.example.feature.auth.model.domain.toFormErrors
 import com.example.feature.auth.ui.common.BiometricEnrollmentFlow
+import com.example.feature.auth.ui.common.ServerConnectionWatcher
+import com.example.domain.Error
 import com.example.feature.auth.usecase.BiometricSignInUseCase
 import com.example.feature.auth.usecase.LoginUseCase
 import com.example.feature.auth.usecase.ObserveBiometricSignInUseCase
@@ -26,6 +30,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -41,6 +48,7 @@ class LoginViewModel @Inject constructor(
     private val observeBiometricSignInUseCase: ObserveBiometricSignInUseCase,
     private val prepareBiometricSignInUseCase: PrepareBiometricSignInUseCase,
     private val biometricSignInUseCase: BiometricSignInUseCase,
+    private val connection: ServerConnectionWatcher,
 ) : ViewModel() {
 
     companion object {
@@ -66,17 +74,34 @@ class LoginViewModel @Inject constructor(
     private var pendingPrompt: Pair<BiometricPurpose, BiometricChallenge?>? = null
 
     init {
-        viewModelScope.launch {
-            observeBiometricSignInUseCase(Unit).collect { output ->
-                if (output !is UseCaseOutputWithStatus.Success) return@collect
-                val email = output.result
-                _state.update { it.copy(biometricEmail = email) }
-                if (!email.isNullOrBlank() && savedStateHandle.get<Boolean>(KEY_AUTO_PROMPTED) != true) {
+        observeBiometricSignInUseCase(Unit)
+            .onEach { output ->
+                when (output) {
+                    is UseCaseOutputWithStatus.Success -> _state.update { it.copy(biometricEmail = output.result) }
+                    is UseCaseOutputWithStatus.Progress,
+                    is UseCaseOutputWithStatus.Failed -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
+        connection.banner
+            .onEach { banner -> _state.update { it.copy(connectionBanner = banner) } }
+            .launchIn(viewModelScope)
+        // The fingerprint prompt opens by itself once per screen, and only with the server reachable: offline it could
+        // only fail, so it waits until the connection is back.
+        combine(
+            _state.map { it.biometricEmail }.distinctUntilChanged(),
+            connection.connection
+        ) { email, server ->
+            !email.isNullOrBlank() && server == ServerConnection.REACHABLE
+        }
+            .onEach { ready ->
+                if (ready && savedStateHandle.get<Boolean>(KEY_AUTO_PROMPTED) != true) {
                     savedStateHandle[KEY_AUTO_PROMPTED] = true
                     startBiometricSignIn()
                 }
             }
-        }
+            .launchIn(viewModelScope)
+        connection.start(viewModelScope)
     }
 
     fun onAction(action: LoginAction) {
@@ -109,6 +134,7 @@ class LoginViewModel @Inject constructor(
             LoginAction.OnEnableBiometricClick -> step { enrollment.accept() }
             LoginAction.OnDeclineBiometricClick -> step { enrollment.decline() }
             is LoginAction.OnBiometricResult -> onBiometricResult(result = action.result)
+            LoginAction.OnRetryConnection -> connection.retry(viewModelScope)
         }
     }
 
@@ -116,7 +142,10 @@ class LoginViewModel @Inject constructor(
         _state.update { current ->
             transform(current).let {
                 it.copy(
-                    canSubmit = !it.isSubmitting && AuthValidation.canSubmitLogin(it.email, it.password)
+                    canSubmit = !it.isSubmitting && AuthValidation.canSubmitLogin(
+                        it.email,
+                        it.password
+                    )
                 )
             }
         }
@@ -142,10 +171,7 @@ class LoginViewModel @Inject constructor(
                         password = current.password
                     ).collect { step -> handle(step) }
 
-                    is UseCaseOutputWithStatus.Failed -> setSubmitting(
-                        submitting = false,
-                        errors = output.error.toFormErrors(isRegistration = false)
-                    )
+                    is UseCaseOutputWithStatus.Failed -> fail(output.error)
                 }
             }
         }
@@ -171,12 +197,7 @@ class LoginViewModel @Inject constructor(
                         )
                     }
 
-                    is UseCaseOutputWithStatus.Failed -> setSubmitting(
-                        submitting = false,
-                        errors = output.error.toFormErrors(
-                            isRegistration = false
-                        )
-                    )
+                    is UseCaseOutputWithStatus.Failed -> fail(output.error)
                 }
             }
         }
@@ -200,10 +221,7 @@ class LoginViewModel @Inject constructor(
                         input = challenge
                     ).collect { output ->
                         when (output) {
-                            is UseCaseOutputWithStatus.Failed -> setSubmitting(
-                                submitting = false,
-                                errors = output.error.toFormErrors(isRegistration = false)
-                            )
+                            is UseCaseOutputWithStatus.Failed -> fail(output.error)
 
                             else -> Unit
                         }
@@ -237,10 +255,17 @@ class LoginViewModel @Inject constructor(
             )
 
             BiometricEnrollmentStep.Done -> Unit
-            is BiometricEnrollmentStep.Failed -> setSubmitting(
-                submitting = false,
-                errors = step.error.toFormErrors(isRegistration = false)
-            )
+            is BiometricEnrollmentStep.Failed -> fail(step.error)
+        }
+    }
+
+    /** No connection goes to the banner, which retries when the network is back; anything else under the form. */
+    private fun fail(error: Error) {
+        if (error.isConnectionProblem()) {
+            setSubmitting(submitting = false, errors = FormErrors())
+            connection.onConnectionFailed(viewModelScope)
+        } else {
+            setSubmitting(submitting = false, errors = error.toFormErrors(isRegistration = false))
         }
     }
 
@@ -248,7 +273,10 @@ class LoginViewModel @Inject constructor(
         it.copy(
             isSubmitting = submitting,
             errors = errors,
-            canSubmit = !submitting && AuthValidation.canSubmitLogin(email = it.email, password = it.password)
+            canSubmit = !submitting && AuthValidation.canSubmitLogin(
+                email = it.email,
+                password = it.password
+            )
         )
     }
 

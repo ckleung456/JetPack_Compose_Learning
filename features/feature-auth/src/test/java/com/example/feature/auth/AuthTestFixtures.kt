@@ -1,6 +1,11 @@
 package com.example.feature.auth
 
 import com.example.feature.auth.module.network.ServerReachability
+import com.example.auth.server.ServerConfig
+import com.example.feature.auth.ui.common.ServerConnectionWatcher
+import com.example.feature.auth.usecase.EnsureServerModeUseCase
+import com.example.feature.auth.usecase.ObserveServerConnectionUseCase
+import com.example.network.connectivity.NetworkMonitor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -192,8 +197,16 @@ class FakeServerHealth(var reachable: Boolean = true) : ServerHealthRepository {
 
     /** It answers, but fails the pinning or certificate check. */
     var insecure = false
+
+    /** Set to hold a check until completed. */
+    var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /** Set to make the check throw (a bug, not a connection problem). */
+    var failure: Throwable? = null
     override suspend fun check(): ServerReachability {
         checks++
+        gate?.await()
+        failure?.let { throw it }
         return when {
             insecure -> ServerReachability.INSECURE
             reachable -> ServerReachability.REACHABLE
@@ -284,7 +297,28 @@ class AuthTestGraph(scope: CoroutineScope) {
     fun observeBiometric() = ObserveBiometricSignInUseCase(biometrics)
     fun prepareBiometricSignIn() = PrepareBiometricSignInUseCase(biometrics)
     fun biometricSignIn() = BiometricSignInUseCase(biometrics, remote, deviceIds, sessions)
-    fun setServerMode() = SetServerModeUseCase(modes, sessions, account, checks, health)
-    fun observeGate() = ObserveAppGateUseCase(modes, sessions, checks, health)
+    val network = FakeNetworkMonitor()
+
+    /** Set to act like staging or release: server only, no server question. */
+    var serverOnly = false
+    val config get() = testServerConfig(serverOnly)
+    fun setServerMode() = SetServerModeUseCase(modes, sessions, account, checks, health, config)
+    fun observeGate() = ObserveAppGateUseCase(modes, sessions, checks, health, config)
+    fun ensureServerMode() = EnsureServerModeUseCase(config, modes)
+    fun observeServerConnection() = ObserveServerConnectionUseCase(health, network)
+    fun connectionWatcher() = ServerConnectionWatcher(observeServerConnection())
 }
 
+/** The device's network, switched by the test. */
+class FakeNetworkMonitor(online: Boolean = true) : NetworkMonitor {
+    val state = MutableStateFlow(online)
+    override val isOnline: Flow<Boolean> = state
+}
+
+/** Debug's server, or a staging / release one with [serverOnly]. */
+fun testServerConfig(serverOnly: Boolean = false) = ServerConfig(
+    apiBaseUrl = "http://10.0.2.2:8080/",
+    webSocketUrl = "ws://10.0.2.2:8080/ws",
+    pins = emptyList(),
+    serverOnly = serverOnly,
+)

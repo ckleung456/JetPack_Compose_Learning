@@ -35,6 +35,11 @@ See [Auth](features/auth.md).
 | <img src="screenshots/auth-biometric-offer.png" width="200" alt="Dialog: Enable fingerprint sign-in? explaining the password is encrypted on the device and unlocks only with the fingerprint, with Not now and Enable"> | <img src="screenshots/auth-login-fingerprint.png" width="200" alt="Sign in screen with a Sign in with fingerprint button and the note Signs in as sam@example.test"> |
 | Offered once after a password sign in or registration. **Enable** opens the system fingerprint prompt | After the session ends (here: signed out), the sign-in screen offers fingerprint sign-in for the saved account and opens the prompt by itself once |
 
+| Can't connect (staging) |
+| :---: |
+| <img src="screenshots/auth-connection-banner.png" width="200" alt="Sign in screen with a red banner at the top: Can't connect. Check your internet connection. Retry, with Retry as a link"> |
+| Staging and release don't ask the server question. When the server can't be reached, **Sign in** and **Create account** show this banner; **Retry** checks again, and it goes by itself when the network is back |
+
 ## Settings
 
 Opened from the gear in every top bar. See [Settings](features/settings.md).

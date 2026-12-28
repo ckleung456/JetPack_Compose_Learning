@@ -56,6 +56,9 @@ fun serverProperty(key: String, fallback: String = ""): String =
  *   staging   https/wss with pins (STAGING_*); defaults to the local server on :8443 (npm run tls:dev)
  *   release   https/wss with pins (RELEASE_*); no defaults: set them for a production build
  *
+ * SERVER_ONLY: staging and release always use the server, with no first-launch question, no no-server mode and no
+ * server option in Settings or the assistant (ServerConfig.serverOnly). Only debug can choose.
+ *
  * Staging and release must use TLS and carry at least two pins (the live key and a spare); packaging them fails
  * otherwise. Unit tests of those variants don't need them.
  */
@@ -79,7 +82,8 @@ val serverEndpoints = mapOf(
     ),
 )
 
-fun com.android.build.api.dsl.ApplicationBuildType.serverFields(endpoints: ServerEndpoints) {
+fun com.android.build.api.dsl.ApplicationBuildType.serverFields(endpoints: ServerEndpoints, serverOnly: Boolean) {
+    buildConfigField("boolean", "SERVER_ONLY", "$serverOnly")
     buildConfigField("String", "SERVER_API_BASE_URL", "\"${endpoints.apiBaseUrl}\"")
     buildConfigField("String", "SERVER_WS_URL", "\"${endpoints.webSocketUrl}\"")
     buildConfigField("String", "SERVER_PINS", "\"${endpoints.pins.joinToString(",")}\"")
@@ -104,17 +108,17 @@ android {
 
     buildTypes {
         debug {
-            serverFields(serverEndpoints.getValue("debug"))
+            serverFields(serverEndpoints.getValue("debug"), serverOnly = false)
             // Generated below: cleartext to the local machine and to the debug server's host (if it's local), only.
             manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_debug"
         }
-        release { serverFields(serverEndpoints.getValue("release")) }
+        release { serverFields(serverEndpoints.getValue("release"), serverOnly = true) }
         // A debuggable build that behaves like release on the network: TLS only, pinned. Libraries have no staging
         // variant, so they use their debug one. Same application id as debug, so it replaces a debug install.
         create("staging") {
             initWith(getByName("debug"))
             matchingFallbacks += "debug"
-            serverFields(serverEndpoints.getValue("staging"))
+            serverFields(serverEndpoints.getValue("staging"), serverOnly = true)
             // Generated below: TLS only, and trusts the local test CA (STAGING_CA_CERT) for the staging host.
             manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_staging"
         }

@@ -1,5 +1,8 @@
 package com.example.feature.auth.usecase
 
+import com.example.feature.auth.assistant.AuthAssistantSkill
+import com.example.feature.auth.model.di.AuthFeatureModule
+import com.example.feature.auth.testServerConfig
 import com.example.feature.auth.module.network.ServerReachability
 import app.cash.turbine.test
 import com.example.auth.mode.AppMode
@@ -121,6 +124,71 @@ class ServerModeUseCasesTest {
             assertEquals(0, graph.health.checks)
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `staging and release save server mode on launch without checking, then sign in`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph().apply { serverOnly = true }
+            graph.health.reachable = false // even offline: Sign in opens, and its banner reports the connection
+            graph.gates().test {
+                assertEquals(AppGate.Loading, awaitItem()) // the splash, never the server question
+
+                graph.ensureServerMode()(Unit).toList()
+
+                assertEquals(AppGate.SignIn, awaitItem())
+            }
+            assertEquals(AppMode.SERVER, graph.modes.current())
+            assertEquals(0, graph.health.checks)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `staging and release move a saved no-server mode to the server`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph().apply { serverOnly = true }
+            graph.modes.setMode(AppMode.LOCAL)
+
+            val outputs = graph.ensureServerMode()(Unit).toList()
+
+            assertEquals(AppMode.SERVER, (outputs.last() as Success).result)
+            assertEquals(AppMode.SERVER, graph.modes.current())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `already in server mode, or in debug, there's nothing to save on launch`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val release = graph().apply { serverOnly = true }
+            release.modes.setMode(AppMode.SERVER)
+            assertTrue(release.ensureServerMode()(Unit).toList().single() is Progress)
+
+            val debug = graph()
+            assertTrue(debug.ensureServerMode()(Unit).toList().single() is Progress)
+            assertEquals(AppMode.UNSET, debug.modes.current())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `staging and release refuse no-server mode and sign nobody out`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val graph = graph().apply { serverOnly = true }
+            graph.modes.setMode(AppMode.SERVER)
+            graph.sessions.onSignedIn(grantFor("sam@example.test"))
+
+            val output = graph.setServerMode()(AppMode.LOCAL).toList().last()
+
+            assertEquals(ServerModeError.ServerOnly, (output as Failed).error)
+            assertEquals(AppMode.SERVER, graph.modes.current())
+            assertTrue(graph.account.signOuts.isEmpty())
+        }
+
+    @Test
+    fun `the server-mode command is registered in debug only`() {
+        val skill = javax.inject.Provider { AuthAssistantSkill() }
+        assertEquals(1, AuthFeatureModule.provideAssistantSkills(testServerConfig(), skill).size)
+        assertTrue(AuthFeatureModule.provideAssistantSkills(testServerConfig(serverOnly = true), skill).isEmpty())
+    }
+
     private fun AuthTestGraph.handleCommand() = HandleServerModeCommandUseCase(modes, setServerMode())
 
     private fun command(choice: ServerModeChoice) = AuthRequest.SetServerMode(choice).toCommand()
@@ -222,7 +290,7 @@ class ServerModeUseCasesTest {
             }
             val setMode = SetServerModeUseCase(
                 modes, sessionsOf(MutableStateFlow(SessionState.SignedOut)), unusedAccount,
-                ServerCheckTracker(), broken
+                ServerCheckTracker(), broken, testServerConfig()
             )
 
             val output = HandleServerModeCommandUseCase(modes, setMode)(command(ServerModeChoice.SERVER)).toList().last()
@@ -251,6 +319,7 @@ class ServerModeUseCasesTest {
             AssistantMessage.Resource(R.string.assistant_server_mode_failed),
             command.serverModeFailure(UnexpectedError("boom")).message
         )
+        assertEquals(AssistantOutcomeStatus.FAILED, command.serverModeFailure(ServerModeError.ServerOnly).status)
     }
 
     @Test
@@ -286,7 +355,7 @@ class ServerModeUseCasesTest {
                 sessionsOf(sessions),
                 account,
                 ServerCheckTracker(),
-                FakeServerHealth()
+                FakeServerHealth(), testServerConfig()
             )
 
             val run = backgroundScope.launch { setMode(AppMode.LOCAL).toList() }
@@ -311,7 +380,7 @@ class ServerModeUseCasesTest {
                 graph.sessions,
                 graph.account,
                 graph.checks,
-                graph.health
+                graph.health, testServerConfig()
             )(AppMode.SERVER).toList().last()
 
             assertEquals(
@@ -344,7 +413,7 @@ class ServerModeUseCasesTest {
                 graph.sessions,
                 graph.account,
                 graph.checks,
-                slowHealth
+                slowHealth, testServerConfig()
             )
 
             val run = backgroundScope.launch { setMode(AppMode.SERVER).toList() }
