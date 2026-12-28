@@ -14,9 +14,10 @@ The server behind the app's accounts and chat (`features/feature-auth`, `feature
 - in production, serves only over TLS (its own certificate, or behind a TLS proxy) and refuses plain HTTP; see
   [TLS](#tls). The app pins the server's public key.
 
-The wire protocol (v4) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. Older apps keep
-working: v2 apps just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`), and only a hello that says
-v >= 4 gets the v4 `welcome` (see [Retries](#retries-and-idempotency)).
+The wire protocol (v5) is documented in `src/protocol.ts` and mirrored by the app's `ChatFrames.kt`. Older apps keep
+working: v2 apps just don't get the v3 frames (`sync_done`, `history_result`, `room_hint`), only a hello that says
+v >= 4 gets the v4 `welcome` (see [Retries](#retries-and-idempotency)), and only v5 apps get `resync` (older ones are
+resynced with hints or a reconnect, see [Several instances](#several-instances)).
 
 ## Fan-out
 
@@ -118,7 +119,7 @@ Requires Node 22.13+ (for the built-in `node:sqlite`).
 npm install
 cp .env.example .env    # optional: port, database path, tokens, push credentials
 npm run dev             # REST on http://localhost:8080/v1, WebSocket on ws://localhost:8080/ws
-npm test
+npm test                # with REDIS_URL set, also the Redis tests (sessions, presence, pub/sub, push stream)
 
 # In another terminal: a second chat user that signs in (or registers), joins a room and sends what you type
 npm run peer -- --room "Test" --name Alex
