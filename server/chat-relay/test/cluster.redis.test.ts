@@ -4,7 +4,7 @@ import { RedisClusterBus, type ClusterEvent } from "../src/cluster/bus.js";
 import { RedisPresence } from "../src/cluster/presence.js";
 import type { PushJob } from "../src/delivery/pushQueue.js";
 import { StreamPushQueue } from "../src/delivery/streamPushQueue.js";
-import { connectRedis, type RedisClient } from "../src/infra/redis.js";
+import { REDIS_OPTIONS, connectDuplicate, connectRedis, type RedisClient } from "../src/infra/redis.js";
 
 /*
  * The Redis side of running several instances, against a real Redis (7+): the presence Lua, pub/sub between buses,
@@ -23,6 +23,20 @@ const until = async (check: () => boolean, ms = 3_000) => {
     await new Promise((r) => setTimeout(r, 20));
   }
 };
+
+describe.skipIf(!redis)("Redis connections", () => {
+  it("all use the jittered retry and the READONLY reconnect, the duplicated ones (subscriber, stream reader) too", async () => {
+    const dup = (await connectDuplicate(redis!, "test")) as unknown as { options: Record<string, unknown>; disconnect(): void };
+    const main = redis as unknown as { options: Record<string, unknown> };
+
+    for (const conn of [main, dup]) {
+      expect(conn.options.retryStrategy).toBe(REDIS_OPTIONS.retryStrategy);
+      expect(conn.options.reconnectOnError).toBe(REDIS_OPTIONS.reconnectOnError);
+      expect(conn.options.enableOfflineQueue).toBe(false);
+    }
+    dup.disconnect();
+  });
+});
 
 describe.skipIf(!redis)("RedisPresence", () => {
   const presence = (id: string) => new RedisPresence(redis!, id, { heartbeatMs: 0, deadAfterMs: 1_000 });
@@ -72,6 +86,83 @@ describe.skipIf(!redis)("RedisPresence", () => {
     expect((await a.remote([user])).size).toBe(0);
     await a.stop();
   });
+
+  it("writes its sockets again at the next heartbeat when Redis lost them (restarted empty)", async () => {
+    const [a, b] = [presence(randomUUID()), presence(randomUUID())];
+    const user = randomUUID();
+    await a.start();
+    await b.start();
+    await b.connected("c1", user, "phone");
+    await redis!.call("DEL", `presence:${user}`); // what an empty restart does to b's keys
+    await redis!.call("ZREM", "relay:instances", (b as any).instanceId);
+    await a.heartbeat();
+    expect((await a.remote([user])).size).toBe(0);
+
+    await b.heartbeat();
+
+    expect((await a.remote([user])).get(user)).toEqual([{ instanceId: (b as any).instanceId, deviceId: "phone" }]);
+    await a.stop();
+    await b.stop();
+  });
+
+  it("writes them again after a stall long enough that the others deleted them as dead", async () => {
+    const [a, b] = [presence(randomUUID()), presence(randomUUID())];
+    const user = randomUUID();
+    await a.start();
+    await b.start();
+    await b.connected("c1", user, "phone");
+
+    await new Promise((r) => setTimeout(r, 1_200)); // b stalls past deadAfterMs
+    await a.heartbeat();
+    expect((await a.remote([user])).size).toBe(0); // and a deletes b's sockets
+    await b.heartbeat(); // b is back: its previous heartbeat is stale
+
+    expect((await a.remote([user])).size).toBe(1);
+    await a.stop();
+    await b.stop();
+  });
+
+  it("doesn't write back a socket that closes while the rewrite runs", async () => {
+    const b = presence(randomUUID());
+    const user = randomUUID();
+    await b.start();
+    await b.connected("c1", user, "phone");
+    await redis!.call("ZREM", "relay:instances", (b as any).instanceId);
+
+    await Promise.all([b.heartbeat(), b.disconnected("c1", user)]);
+
+    expect(await redis!.call("HLEN", `presence:${user}`)).toBe(0);
+    await b.stop();
+  });
+
+  it("renews the presence TTL on its own schedule, for sockets open longer than it", async () => {
+    const b = new RedisPresence(redis!, randomUUID(), { heartbeatMs: 0, deadAfterMs: 1_000, renewMs: 50 });
+    const user = randomUUID();
+    await b.start();
+    await b.connected("c1", user, "phone");
+    await redis!.call("PEXPIRE", `presence:${user}`, 5_000); // nearly run out
+
+    await b.heartbeat(); // renewal not due yet
+    expect(Number(await redis!.call("PTTL", `presence:${user}`))).toBeLessThanOrEqual(5_000);
+    await new Promise((r) => setTimeout(r, 60));
+    await b.heartbeat();
+
+    expect(Number(await redis!.call("PTTL", `presence:${user}`))).toBeGreaterThan(60 * 60_000);
+    await b.stop();
+  });
+
+  it("tells whether another instance was live since a time: false for one alone", async () => {
+    await new Promise((r) => setTimeout(r, 1_100)); // the earlier tests' instances are past deadAfterMs
+    const [a, b] = [presence(randomUUID()), presence(randomUUID())];
+    const since = Date.now();
+    await a.start();
+
+    expect(await a.othersLiveSince(since)).toBe(false);
+    await b.start();
+    expect(await a.othersLiveSince(since)).toBe(true);
+    await a.stop();
+    await b.stop();
+  });
 });
 
 describe.skipIf(!redis)("RedisClusterBus", () => {
@@ -113,6 +204,32 @@ describe.skipIf(!redis)("RedisClusterBus", () => {
     await bus.check();
     expect(gaps).toHaveLength(1);
     await bus.stop();
+  });
+
+  it("after its connections are killed (as by a Redis restart), reconnects, subscribes again and reports the gap", async () => {
+    const own = await connectRedis(process.env.REDIS_URL, true);
+    const ids = [randomUUID(), randomUUID()];
+    const [a, b] = [new RedisClusterBus(own!, ids[0], { pingMs: 0 }), new RedisClusterBus(redis!, ids[1], { pingMs: 0 })];
+    const got: ClusterEvent[] = [];
+    const gaps: number[] = [];
+    a.onEvent((e) => got.push(e));
+    a.onGap((since) => gaps.push(since));
+    await a.start();
+    await b.start();
+
+    await redis!.call("CLIENT", "KILL", "TYPE", "pubsub");
+    await until(() => !a.healthy);
+    await until(() => {
+      void a.check().catch(() => {}); // the ping that comes back once the subscription is
+      return gaps.length === 1;
+    }, 5_000);
+    await b.toInstance(ids[0], { kind: "rename", userId: "u", displayName: "R" });
+    await until(() => got.length === 1);
+
+    expect(a.healthy).toBe(true);
+    await a.stop();
+    await b.stop();
+    await own!.quit();
   });
 });
 

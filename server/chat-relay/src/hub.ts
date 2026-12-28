@@ -1,12 +1,12 @@
 import { MemoryBroker, type ClusterBus, type ClusterEvent } from "./cluster/bus.js";
-import { LocalPresence, type Presence, type RemoteSocket } from "./cluster/presence.js";
+import { HEARTBEAT_MS, LocalPresence, type Presence, type RemoteSocket } from "./cluster/presence.js";
 import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
 import { MemoryMembers, type MemberCache } from "./members/index.js";
 import { LIMITS, PROTOCOL_VERSION, cleanName, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
 import { SILENT_PUSH_PROVIDERS, type PushSender } from "./push.js";
 import { LIMITS_RATE, type RateLimiter } from "./ratelimit/index.js";
 import type { SeqService } from "./seq/index.js";
-import type { ChatStore, DeviceStore, RoomCursor } from "./store/types.js";
+import type { ChatStore, DeviceStore, MissedRoom, RoomCursor } from "./store/types.js";
 import type { RoomDto } from "./protocol.js";
 
 /** One app connection, independent of the WebSocket library so the hub can be tested directly. */
@@ -54,7 +54,13 @@ export interface HubOptions {
   largeRoomMembers?: number;
   /** In a large room, offline members get at most one notification per this many ms. */
   pushCoalesceMs?: number;
+  /** Resync pacing (see Hub.recover); defaults RESYNC_PER_SECOND and RESYNC_MAX_SPREAD_MS. */
+  resyncPerSecond?: number;
+  resyncMaxSpreadMs?: number;
+  /** After a gap with no other instance in sight, how long to wait for their heartbeats before deciding it's alone. */
+  gapRecheckMs?: number;
   now?: () => number;
+  random?: () => number;
 }
 
 /**
@@ -84,6 +90,13 @@ const V5 = 5;
 const RESYNC_HINTS_PER_ROOM = 50;
 /** Close code asking an app (before v3) to reconnect, which syncs it. */
 export const CLOSE_RESYNC = 1012;
+/**
+ * After a gap, sockets resynced per second per instance: up to this many go at once, more are spread at random over
+ * count / RESYNC_PER_SECOND seconds (at most RESYNC_MAX_SPREAD_MS), so the apps' syncs don't reach the database in the
+ * same second. A guess to tune with database metrics.
+ */
+export const RESYNC_PER_SECOND = 200;
+export const RESYNC_MAX_SPREAD_MS = 30_000;
 
 /**
  * The chat logic. A user's devices are "online" while connected. Each message goes over the socket to members'
@@ -112,6 +125,12 @@ export class Hub {
   private readonly now: () => number;
   private readonly bus: ClusterBus;
   private readonly presence: Presence;
+  private readonly resyncPerSecond: number;
+  private readonly resyncMaxSpreadMs: number;
+  private readonly gapRecheckMs: number;
+  private readonly random: () => number;
+  /** Resyncs waiting for their turn (see recover), cancelled on stop. */
+  private pendingResyncs = new Set<NodeJS.Timeout>();
   private nextConnId = 0;
 
   constructor(options: HubOptions) {
@@ -130,8 +149,12 @@ export class Hub {
     this.pushCoalesceMs = options.pushCoalesceMs ?? 60_000;
     this.bus = options.bus ?? new MemoryBroker().bus("local");
     this.presence = options.presence ?? new LocalPresence();
+    this.resyncPerSecond = options.resyncPerSecond ?? RESYNC_PER_SECOND;
+    this.resyncMaxSpreadMs = options.resyncMaxSpreadMs ?? RESYNC_MAX_SPREAD_MS;
+    this.gapRecheckMs = options.gapRecheckMs ?? HEARTBEAT_MS + 1_000;
+    this.random = options.random ?? Math.random;
     this.bus.onEvent((event) => void this.onClusterEvent(event).catch((e) => console.error("cluster event failed", e)));
-    this.bus.onGap((sinceMs) => void this.recover(sinceMs).catch((e) => console.error("resync failed", e)));
+    this.bus.onGap((sinceMs) => void this.recoverAfterGap(sinceMs).catch((e) => console.error("resync failed", e)));
   }
 
   /** Joins the other instances (presence heartbeat, subscriptions) and starts the push workers. */
@@ -143,6 +166,8 @@ export class Hub {
 
   /** Leaves: pushes queued so far still go out; this instance's sockets stop counting as connected. */
   async stop(): Promise<void> {
+    this.pendingResyncs.forEach(clearTimeout);
+    this.pendingResyncs.clear();
     await this.pushes.drain();
     await this.pushes.stop?.();
     await this.bus.stop().catch((e) => console.warn("cluster bus stop failed", e));
@@ -645,6 +670,29 @@ export class Hub {
   }
 
   /**
+   * This instance's own subscription had a gap. Only another instance can have published something it missed: when
+   * none was live since then (a single instance with Redis), nothing was lost, since its own sockets are reached
+   * directly, so there is nothing to resync. Redis may just have restarted empty, before the others' heartbeats are
+   * back, so a "none" is checked again after one heartbeat. If presence can't be read, it resyncs (the safe side).
+   */
+  private async recoverAfterGap(sinceMs: number): Promise<void> {
+    const othersMayHavePublished = async () => {
+      try {
+        if (await this.presence.othersLiveSince(sinceMs)) return true;
+        if (this.gapRecheckMs > 0) await new Promise((r) => setTimeout(r, this.gapRecheckMs).unref());
+        return await this.presence.othersLiveSince(sinceMs);
+      } catch {
+        return true;
+      }
+    };
+    if (!(await othersMayHavePublished())) {
+      console.warn("cluster: no other instance since the gap; nothing to resync");
+      return;
+    }
+    await this.recover(sinceMs);
+  }
+
+  /**
    * Live messages since [sinceMs] may not have reached this instance's sockets (see ClusterBus). Each socket is told
    * which of its rooms got messages since then, in the form its app understands:
    *
@@ -654,6 +702,11 @@ export class Hub {
    *   v1, v2  the socket is closed (CLOSE_RESYNC); the app reconnects and syncs
    *
    * A socket whose hello hasn't come yet is left alone: its sync, still to come, reads the stored messages.
+   *
+   * A gap usually hits every instance at once (Redis restarted), and every socket told syncs right away: so beyond
+   * [resyncPerSecond] sockets, each one's turn is a random time within count / resyncPerSecond seconds (capped at
+   * [resyncMaxSpreadMs]), which keeps the database load flat. What to send is read once, now; a socket that closed
+   * before its turn is skipped. Nothing is lost while waiting: the messages are stored, and opening a room syncs it.
    */
   async recover(sinceMs: number): Promise<void> {
     const users = [...this.online.keys()];
@@ -661,21 +714,40 @@ export class Hub {
     const missed = await this.store.missedSince(users, sinceMs, RESYNC_HINTS_PER_ROOM);
     const byUser = new Map<string, typeof missed>();
     for (const room of missed) byUser.set(room.userId, [...(byUser.get(room.userId) ?? []), room]);
-    let told = 0;
+    const turns: { conn: Connection; rooms: typeof missed }[] = [];
     for (const [userId, rooms] of byUser) {
-      for (const conn of [...(this.online.get(userId) ?? [])]) {
-        if (conn.v === undefined) continue;
-        told++;
-        if (conn.v >= V5) {
-          conn.send({ type: "resync", rooms: rooms.map((r) => ({ roomId: r.roomId, fromSeq: r.seqs[0] })) });
-        } else if (conn.v >= V3) {
-          for (const r of rooms) for (const seq of r.seqs) conn.send({ type: "room_hint", roomId: r.roomId, seq });
-        } else {
-          conn.close(CLOSE_RESYNC, "resync");
-        }
-      }
+      for (const conn of this.online.get(userId) ?? []) if (conn.v !== undefined) turns.push({ conn, rooms });
     }
-    if (told > 0) console.warn(`cluster: resynced ${told} sockets (${missed.length} user rooms) since ${new Date(sinceMs).toISOString()}`);
+    if (turns.length === 0) return;
+    const spreadMs =
+      turns.length <= this.resyncPerSecond
+        ? 0
+        : Math.min(this.resyncMaxSpreadMs, Math.ceil((turns.length / this.resyncPerSecond) * 1_000));
+    for (const turn of turns) {
+      if (spreadMs === 0) {
+        this.resyncOne(turn.conn, turn.rooms);
+        continue;
+      }
+      const timer = setTimeout(() => {
+        this.pendingResyncs.delete(timer);
+        this.resyncOne(turn.conn, turn.rooms);
+      }, Math.floor(this.random() * spreadMs));
+      timer.unref();
+      this.pendingResyncs.add(timer);
+    }
+    const over = spreadMs > 0 ? ` over ${Math.round(spreadMs / 1_000)} s` : "";
+    console.warn(`cluster: resyncing ${turns.length} sockets (${missed.length} user rooms)${over} since ${new Date(sinceMs).toISOString()}`);
+  }
+
+  private resyncOne(conn: Connection, rooms: MissedRoom[]): void {
+    if (!conn.userId || !this.online.get(conn.userId)?.has(conn)) return; // closed before its turn
+    if ((conn.v ?? 0) >= V5) {
+      conn.send({ type: "resync", rooms: rooms.map((r) => ({ roomId: r.roomId, fromSeq: r.seqs[0] })) });
+    } else if ((conn.v ?? 0) >= V3) {
+      for (const r of rooms) for (const seq of r.seqs) conn.send({ type: "room_hint", roomId: r.roomId, seq });
+    } else {
+      conn.close(CLOSE_RESYNC, "resync");
+    }
   }
 
   /** One notification fan-out per large room per window; the rest of the burst arrives with the next sync. */
