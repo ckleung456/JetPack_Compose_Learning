@@ -4,7 +4,12 @@
 #   DATABASE_URL=postgres://chat:chat@localhost:5432/chat REDIS_URL=redis://localhost:6379 \
 #   JWT_SECRET=$(openssl rand -base64 48) npm run db:migrate && npm run dev
 #
-# Add `--profile relay` to also run the relay itself in a container against them.
+# Add `--profile relay` to also run the relay itself in a container against them, or `--profile cluster` for two
+# relay instances behind a load balancer on :8080 (round robin, no sticky sessions), sharing Postgres and Redis:
+#
+#   JWT_SECRET=$(openssl rand -base64 48) docker compose --profile cluster up --build
+#
+# A message sent through one instance reaches sockets on the other through Redis pub/sub (see src/cluster/).
 services:
   postgres:
     image: postgres:17-alpine
@@ -43,6 +48,43 @@ services:
       YELP_API_KEY: ${YELP_API_KEY:-}
     # Migrations are a separate step in production; run them first, then the server.
     command: ["sh", "-c", "node dist/db/migrate-cli.js && node dist/index.js"]
+    ports: ["8080:8080"]
+
+  # --- cluster profile ---
+  migrate:
+    profiles: [cluster]
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://chat:chat@postgres:5432/chat
+    command: ["node", "dist/db/migrate-cli.js"]
+
+  relay-a: &cluster-relay
+    profiles: [cluster]
+    build: .
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment: &cluster-env
+      DATABASE_URL: postgres://chat:chat@postgres:5432/chat
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (at least 32 bytes)}
+      YELP_API_KEY: ${YELP_API_KEY:-}
+      INSTANCE_ID: relay-a
+    command: ["node", "dist/index.js"]
+
+  relay-b:
+    <<: *cluster-relay
+    environment:
+      <<: *cluster-env
+      INSTANCE_ID: relay-b
+
+  lb:
+    profiles: [cluster]
+    image: nginx:1.27-alpine
+    depends_on: [relay-a, relay-b]
+    volumes: ["./nginx.cluster.conf:/etc/nginx/conf.d/default.conf:ro"]
     ports: ["8080:8080"]
 
 volumes:

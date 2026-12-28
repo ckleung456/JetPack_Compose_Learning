@@ -3,7 +3,7 @@ package com.example.feature.chat.model.network
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-const val PROTOCOL_VERSION = 4
+const val PROTOCOL_VERSION = 5
 
 /** The first version whose server answers joins and leaves ([ServerFrame.JoinResult], [ServerFrame.LeaveResult]). */
 const val PROTOCOL_V4 = 4
@@ -24,6 +24,11 @@ const val PROTOCOL_V4 = 4
  * welcome; the app then sends joins and leaves without a `reqId` and counts them done once sent, as in version 3 (the
  * next hello settles the server). A frame that fails on a v4 server is answered with an `internal` error carrying its
  * `reqId`, or for a `send` the message `id`.
+ *
+ * Version 5: [ServerFrame.Resync]. With several server instances, a live message can be lost between them (it is
+ * always stored first). This app moves a room's watermark on live messages, so it may already be past one it missed;
+ * the server then says which rooms to sync again and from which seq. An older app gets a [ServerFrame.RoomHint] per
+ * message instead.
  */
 
 /** Frames the app sends. */
@@ -210,7 +215,15 @@ sealed interface ServerFrame {
     @Serializable
     @SerialName("room_hint")
     data class RoomHint(val roomId: String, val seq: Long) : ServerFrame
+
+    /** v5: live messages in these rooms, from [ResyncRoom.fromSeq] on, may not have arrived; sync them again. */
+    @Serializable
+    @SerialName("resync")
+    data class Resync(val rooms: List<ResyncRoom>) : ServerFrame
 }
+
+@Serializable
+data class ResyncRoom(val roomId: String, val fromSeq: Long)
 
 @Serializable
 data class RoomDto(val roomId: String, val roomName: String)

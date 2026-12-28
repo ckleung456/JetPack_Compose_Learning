@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { WebSocketServer } from "ws";
@@ -7,6 +8,9 @@ import { PasswordHasher } from "./auth/password.js";
 import { MemoryIdempotencyStore, RedisIdempotencyStore } from "./auth/idempotency.js";
 import { MemorySessionStore, RedisSessionStore } from "./auth/sessions.js";
 import { TokenService } from "./auth/tokens.js";
+import { RedisClusterBus } from "./cluster/bus.js";
+import { RedisPresence } from "./cluster/presence.js";
+import { StreamPushQueue } from "./delivery/streamPushQueue.js";
 import { buildApp } from "./http/app.js";
 import { attachWebSocket } from "./http/ws.js";
 import { forwardedFor } from "./http/proxy.js";
@@ -29,7 +33,13 @@ export interface Relay {
   /** Whether this process serves TLS itself (else plain HTTP, maybe behind a TLS-terminating proxy). */
   tls: boolean;
   /** Which implementation backs each part: real infrastructure, or the local fallback. */
-  modes: { db: "postgres" | "sqlite"; redis: "redis" | "memory"; jwt: "jose" | "mock"; push: string };
+  modes: {
+    db: "postgres" | "sqlite";
+    redis: "redis" | "memory";
+    cluster: "redis" | "single";
+    jwt: "jose" | "mock";
+    push: string;
+  };
   close(): Promise<void>;
 }
 
@@ -49,6 +59,9 @@ export interface RelayOverrides {
  *   idem keys Redis                           else in-memory (register's Idempotency-Key)
  *   seq       Redis INCR, DB-persisted        else in-memory counter, DB-persisted
  *   members   Redis set per room (cache)      else in-memory cache (the database is the truth either way)
+ *   cluster   Redis pub/sub + presence        else this process only (messages reach the sockets of every
+ *                                             instance sharing the Redis; see ClusterBus)
+ *   pushes    Redis stream, consumer group    else in-process queue (durable, shared by the instances)
  *   tokens    signed JWT (JWT_SECRET + jose)  else unsigned mock tokens (refused in production)
  */
 export async function createRelay(config: Config, overrides: RelayOverrides = {}): Promise<Relay> {
@@ -86,6 +99,9 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
   const loadMembers = (roomId: string) => stores.chat.members(roomId);
   const members = redis ? new RedisMembers(redis, loadMembers) : new MemoryMembers(loadMembers, overrides.now);
 
+  // A new identity per start (channel, presence, heartbeat), so the sockets a crashed process left in presence stay
+  // dead when it comes back under the same INSTANCE_ID. The push consumer keeps the configured name.
+  const instanceId = `${config.instanceId ?? "relay"}-${randomUUID().slice(0, 8)}`;
   const hub = new Hub({
     store: stores.chat,
     devices: stores.devices,
@@ -93,6 +109,9 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     seq,
     limiter,
     members,
+    bus: redis ? new RedisClusterBus(redis, instanceId) : undefined,
+    presence: redis ? new RedisPresence(redis, instanceId) : undefined,
+    pushQueue: redis ? (run) => new StreamPushQueue(redis, run, { consumer: config.instanceId ?? instanceId }) : undefined,
     authRequired: config.authRequired,
     // With accounts, pushes go only to devices that are still signed in. Anonymous mode has no sessions.
     activeDevices: config.authRequired ? (userIds) => sessions.activeDeviceIds(userIds) : undefined,
@@ -101,9 +120,13 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     now: overrides.now,
   });
 
+  // Before the first socket: presence heartbeat, subscriptions, push workers.
+  await hub.start();
+
   const modes = {
     db: stores.kind,
     redis: redis ? ("redis" as const) : ("memory" as const),
+    cluster: redis ? ("redis" as const) : ("single" as const),
     jwt: jwt.kind,
     push: overrides.push ? "custom" : pushNames(),
   };
@@ -115,7 +138,13 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     idempotency,
     hub,
     modes,
-    readiness: redis ? async () => void (await redis.ping()) : undefined,
+    readiness: redis
+      ? async () => {
+          await redis.ping();
+          // Missing events from the other instances: let the load balancer send new connections elsewhere.
+          if (!hub.clusterHealthy) throw new Error("cluster events are not arriving");
+        }
+      : undefined,
     transport,
     now: overrides.now,
     logger: overrides.logger,
@@ -145,8 +174,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
       wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));
       wss.close();
       await app.close();
-      // Pushes already queued still go out; the stores they read from close next.
-      await hub.flushPushes();
+      // Pushes already queued still go out (or are in the shared stream); the stores they read from close next.
+      await hub.stop();
       await redis?.quit().catch(() => {});
       await stores.close();
     },

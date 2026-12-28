@@ -183,7 +183,7 @@ describe("TLS", () => {
       ws.on("message", (d) => frames.push(JSON.parse(d.toString())));
       ws.send(JSON.stringify({ type: "hello", rooms: [], v: 4 }));
       for (let i = 0; i < 100 && frames.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-      expect(frames[0]).toEqual({ type: "welcome", v: 4 });
+      expect(frames[0]).toEqual({ type: "welcome", v: 5 });
       ws.close();
     });
 

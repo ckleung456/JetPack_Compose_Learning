@@ -11,6 +11,7 @@ import type {
   RoomCursor,
   RoomSync,
   Stores,
+  MissedRoom,
   SyncCursor,
   User,
   UserStore,
@@ -34,6 +35,8 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   /** [historyPerRoom]: only the newest messages are kept per room, like version 1. Postgres keeps everything. */
   constructor(path = ":memory:", private readonly historyPerRoom = 500) {
     this.db = new DatabaseSync(path);
+    // Transactions start with BEGIN IMMEDIATE: they all write, and a deferred one that read first fails at once
+    // ("database is locked") when another process wrote meanwhile, instead of waiting out busy_timeout.
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
@@ -67,7 +70,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     const columns = (table: string) =>
       (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
 
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       if (!columns("rooms").includes("last_seq")) {
         this.db.exec("ALTER TABLE rooms ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0");
@@ -172,7 +175,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   }
 
   async setMemberships(userId: string, rooms: RoomDto[], now: number): Promise<MembershipChange> {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       const before = new Set(
         (this.db.prepare("SELECT room_id FROM members WHERE user_id = ?").all(userId) as any[]).map((r) => r.room_id as string)
@@ -235,7 +238,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     if (this.db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND seq = ?").get(m.roomId, m.seq)) {
       return "seq_conflict";
     }
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
         .prepare(
@@ -297,6 +300,31 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
     return new Set(rows.map((r) => r.user_id as string));
   }
 
+  async missedSince(userIds: string[], sinceMs: number, limit: number): Promise<MissedRoom[]> {
+    const result = new Map<string, MissedRoom>();
+    // Bound parameters per statement are limited; a few hundred users at a time stays well below.
+    for (let i = 0; i < userIds.length; i += 400) {
+      const users = userIds.slice(i, i + 400);
+      const marks = users.map(() => "?").join(",");
+      const rows = this.db
+        .prepare(
+          `SELECT mb.user_id, m.room_id, m.seq FROM (
+             SELECT room_id, seq, ROW_NUMBER() OVER (PARTITION BY room_id ORDER BY seq) AS n
+             FROM messages
+             WHERE sent_at >= ? AND seq IS NOT NULL AND room_id IN (SELECT room_id FROM members WHERE user_id IN (${marks}))
+           ) m JOIN members mb ON mb.room_id = m.room_id AND mb.user_id IN (${marks})
+           WHERE m.n <= ? ORDER BY m.room_id, m.seq`
+        )
+        .all(sinceMs, ...users, ...users, limit) as any[];
+      for (const r of rows) {
+        const key = `${r.user_id}\u0000${r.room_id}`;
+        if (!result.has(key)) result.set(key, { userId: r.user_id, roomId: r.room_id, seqs: [] });
+        result.get(key)!.seqs.push(Number(r.seq));
+      }
+    }
+    return [...result.values()];
+  }
+
   async deletedSendersIn(roomIds: string[]): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
     if (roomIds.length === 0) return result;
@@ -311,7 +339,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   // --- UserStore ---
 
   async createUser(user: User): Promise<CreateUserResult> {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       const claimed = this.db
         .prepare("INSERT OR IGNORE INTO user_emails (email_lower, user_id) VALUES (?, ?)")
@@ -361,7 +389,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   }
 
   async deleteUser(id: string, now: number): Promise<string[]> {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       const rooms = (this.db.prepare("SELECT room_id FROM members WHERE user_id = ?").all(id) as any[]).map(
         (r) => r.room_id as string
@@ -384,7 +412,7 @@ export class SqliteStores implements Stores, ChatStore, UserStore, DeviceStore {
   // --- DeviceStore ---
 
   async upsertDevice(device: Device, appVersion: string | undefined, now: number): Promise<void> {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       // A token belongs to one install: drop it from any other account that used this phone before.
       this.db

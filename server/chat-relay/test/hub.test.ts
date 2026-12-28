@@ -278,7 +278,7 @@ describe("Hub (authenticated)", () => {
     const v4 = new FakeConn();
     hub.attach(v4, "alice", "sid-a", "ALICE");
     await hub.receive(v4, JSON.stringify({ type: "hello", rooms: [hiking], v: 4 }));
-    expect(v4.frames).toEqual([{ type: "welcome", v: 4 }]);
+    expect(v4.frames).toEqual([{ type: "welcome", v: 5 }]);
 
     const v3 = new FakeConn();
     hub.attach(v3, "bob", "sid-b", "BOB");

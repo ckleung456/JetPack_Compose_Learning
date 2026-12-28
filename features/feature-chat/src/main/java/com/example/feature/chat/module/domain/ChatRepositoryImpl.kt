@@ -19,6 +19,7 @@ import com.example.feature.chat.model.local.ChatRoomEntity
 import com.example.feature.chat.model.network.ChatPushPayload
 import com.example.feature.chat.model.network.ClientFrame
 import com.example.feature.chat.model.network.PROTOCOL_V4
+import com.example.feature.chat.model.network.ResyncRoom
 import com.example.feature.chat.model.network.ServerFrame
 import com.example.feature.chat.model.network.SyncCursor
 import com.example.feature.chat.module.local.ChatDao
@@ -419,6 +420,7 @@ class ChatRepositoryImpl @Inject constructor(
                 is ServerFrame.Welcome -> serverVersion.value = frame.v
                 is ServerFrame.SyncDone -> onSyncDone(frame)
                 is ServerFrame.RoomHint -> onRoomHint(frame)
+                is ServerFrame.Resync -> onResync(frame)
                 is ServerFrame.UserDeleted -> dao.markSendersDeleted(listOf(frame.userId))
                 // Over the send limit, or the server couldn't store it: offer a resend now, not after the ack timeout.
                 is ServerFrame.Error -> if (frame.id != null) markFailed(frame.id)
@@ -568,6 +570,21 @@ class ChatRepositoryImpl @Inject constructor(
                 )
             )
         }
+    }
+
+    /**
+     * Live messages from [ResyncRoom.fromSeq] on may not have arrived (lost between server instances), and the
+     * watermark may already be past them, moved by later live messages. It goes back to just before that seq, and the
+     * rooms sync from there in one request; until a room's sync is done, live messages don't move its watermark again.
+     */
+    private suspend fun onResync(resync: ServerFrame.Resync) {
+        val rooms = resync.rooms.mapNotNull { missed ->
+            if (dao.getRoom(missed.roomId) == null) return@mapNotNull null
+            syncedOnConnection -= missed.roomId
+            dao.lowerSyncedSeq(missed.roomId, (missed.fromSeq - 1).coerceAtLeast(0))
+            dao.getRoom(missed.roomId)
+        }
+        if (rooms.isNotEmpty()) remote.send(ClientFrame.Sync(rooms.map { syncCursor(it) }))
     }
 
     /** Stores a message for a joined room. Returns it if it was new. */

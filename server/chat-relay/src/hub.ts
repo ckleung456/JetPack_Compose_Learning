@@ -1,3 +1,5 @@
+import { MemoryBroker, type ClusterBus, type ClusterEvent } from "./cluster/bus.js";
+import { LocalPresence, type Presence, type RemoteSocket } from "./cluster/presence.js";
 import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
 import { MemoryMembers, type MemberCache } from "./members/index.js";
 import { LIMITS, PROTOCOL_VERSION, cleanName, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
@@ -10,6 +12,8 @@ import type { RoomDto } from "./protocol.js";
 /** One app connection, independent of the WebSocket library so the hub can be tested directly. */
 export interface Connection {
   send(frame: ServerFrame): void;
+  /** Set by the hub when the connection is attached (unique within this instance). */
+  id?: string;
   close(code: number, reason: string): void;
   userId?: string;
   /** Set when the socket was opened with a valid access token (see attach). */
@@ -30,6 +34,12 @@ export interface HubOptions {
   limiter: RateLimiter;
   /** Room members by room; defaults to an in-process cache over [store]. */
   members?: MemberCache;
+  /**
+   * The other server instances: the bus carries messages and control events to them, presence says where users'
+   * sockets are. Both default to stand-ins for a single process.
+   */
+  bus?: ClusterBus;
+  presence?: Presence;
   /** Where push work goes; defaults to an in-process queue. */
   pushQueue?: (run: (job: PushJob) => Promise<void>) => PushQueue;
   /** When true, connections must be attached with an account; hello's userId is never trusted. */
@@ -69,11 +79,20 @@ const SEQ_ATTEMPTS = 3;
 /** First protocol version that understands sync_done, history, focus and room_hint. */
 const V3 = 3;
 const V4 = 4;
+const V5 = 5;
+/** After a gap, hints sent per room to a v3/v4 app (one per message it may have missed). */
+const RESYNC_HINTS_PER_ROOM = 50;
+/** Close code asking an app (before v3) to reconnect, which syncs it. */
+export const CLOSE_RESYNC = 1012;
 
 /**
  * The chat logic. A user's devices are "online" while connected. Each message goes over the socket to members'
  * connected devices (a full message, or in a large room a hint the app syncs on); members with no connection get a
  * notification push, and the unconnected devices of connected members a silent one.
+ *
+ * With several server instances, each holds its own sockets ([online]); [presence] says which other instances hold
+ * which users' sockets, and [bus] carries each message to them once per instance. Control events (sign out, rename,
+ * account deleted) go to every instance. See ClusterBus for what happens when an event is lost.
  */
 export class Hub {
   private online = new Map<string, Set<Connection>>();
@@ -91,6 +110,9 @@ export class Hub {
   private readonly largeRoomMembers: number;
   private readonly pushCoalesceMs: number;
   private readonly now: () => number;
+  private readonly bus: ClusterBus;
+  private readonly presence: Presence;
+  private nextConnId = 0;
 
   constructor(options: HubOptions) {
     this.store = options.store;
@@ -106,6 +128,30 @@ export class Hub {
     this.activeDevices = options.activeDevices;
     this.largeRoomMembers = options.largeRoomMembers ?? 200;
     this.pushCoalesceMs = options.pushCoalesceMs ?? 60_000;
+    this.bus = options.bus ?? new MemoryBroker().bus("local");
+    this.presence = options.presence ?? new LocalPresence();
+    this.bus.onEvent((event) => void this.onClusterEvent(event).catch((e) => console.error("cluster event failed", e)));
+    this.bus.onGap((sinceMs) => void this.recover(sinceMs).catch((e) => console.error("resync failed", e)));
+  }
+
+  /** Joins the other instances (presence heartbeat, subscriptions) and starts the push workers. */
+  async start(): Promise<void> {
+    await this.presence.start();
+    await this.bus.start();
+    await this.pushes.start?.();
+  }
+
+  /** Leaves: pushes queued so far still go out; this instance's sockets stop counting as connected. */
+  async stop(): Promise<void> {
+    await this.pushes.drain();
+    await this.pushes.stop?.();
+    await this.bus.stop().catch((e) => console.warn("cluster bus stop failed", e));
+    await this.presence.stop().catch((e) => console.warn("presence stop failed", e));
+  }
+
+  /** For /readyz: false while this instance may be missing events from the others. */
+  get clusterHealthy(): boolean {
+    return this.bus.healthy;
   }
 
   /** A socket opened with a verified access token: it speaks for [userId] from the start. */
@@ -120,22 +166,23 @@ export class Hub {
     const conns = this.online.get(conn.userId);
     conns?.delete(conn);
     if (conns?.size === 0) this.online.delete(conn.userId);
+    if (conn.id) this.background(this.presence.disconnected(conn.id, conn.userId), "presence");
   }
 
   isOnline(userId: string): boolean {
     return (this.online.get(userId)?.size ?? 0) > 0;
   }
 
-  /** The account's display name changed: later messages from its open sockets use the new one. */
+  /** The account's display name changed: later messages from its open sockets (on every instance) use the new one. */
   renameUser(userId: string, displayName: string): void {
-    this.online.get(userId)?.forEach((c) => c.auth && (c.auth.displayName = displayName));
+    this.renameLocal(userId, displayName);
+    this.background(this.bus.toAll({ kind: "rename", userId, displayName }), "rename");
   }
 
-  /** Closes the user's sockets (all, or only those of session [sid]) after a sign out. */
+  /** Closes the user's sockets on every instance (all, or only those of session [sid]) after a sign out. */
   closeUser(userId: string, sid?: string): void {
-    for (const conn of [...(this.online.get(userId) ?? [])]) {
-      if (sid === undefined || conn.auth?.sid === sid) conn.close(CLOSE_UNAUTHORIZED, "signed out");
-    }
+    this.closeLocal(userId, sid);
+    this.background(this.bus.toAll({ kind: "close_user", userId, ...(sid === undefined ? {} : { sid }) }), "close");
   }
 
   /**
@@ -143,9 +190,24 @@ export class Hub {
    * this one keeps its socket until its access token expires, then reconnects with the new tokens it was given).
    */
   closeUserExcept(userId: string, keepSid: string): void {
+    this.closeLocal(userId, undefined, keepSid);
+    this.background(this.bus.toAll({ kind: "close_user", userId, exceptSid: keepSid }), "close");
+  }
+
+  private renameLocal(userId: string, displayName: string) {
+    this.online.get(userId)?.forEach((c) => c.auth && (c.auth.displayName = displayName));
+  }
+
+  private closeLocal(userId: string, sid?: string, exceptSid?: string) {
     for (const conn of [...(this.online.get(userId) ?? [])]) {
-      if (conn.auth?.sid !== keepSid) conn.close(CLOSE_UNAUTHORIZED, "signed out");
+      const matches = exceptSid !== undefined ? conn.auth?.sid !== exceptSid : sid === undefined || conn.auth?.sid === sid;
+      if (matches) conn.close(CLOSE_UNAUTHORIZED, "signed out");
     }
+  }
+
+  /** Runs [work] without waiting for it; a failure is logged (the cluster events are best effort, see ClusterBus). */
+  private background(work: Promise<unknown>, what: string) {
+    work.catch((e) => console.warn(`${what} failed`, e));
   }
 
   /**
@@ -218,15 +280,15 @@ export class Hub {
   async userDeleted(userId: string, roomIds: string[]): Promise<void> {
     await this.members.removed(userId, roomIds);
     this.closeUser(userId);
-    const told = new Set<Connection>();
-    for (const roomId of roomIds) {
-      for (const member of await this.members.members(roomId)) {
-        for (const conn of this.online.get(member) ?? []) {
-          if (told.has(conn)) continue;
-          told.add(conn);
-          conn.send({ type: "user_deleted", userId });
-        }
-      }
+    const recipients = new Set<string>();
+    for (const roomId of roomIds) (await this.members.members(roomId)).forEach((m) => recipients.add(m));
+    this.tellDeletedLocal(userId, [...recipients]);
+    await this.bus.toAll({ kind: "user_deleted", userId, recipients: [...recipients] });
+  }
+
+  private tellDeletedLocal(userId: string, recipients: string[]) {
+    for (const member of recipients) {
+      for (const conn of this.online.get(member) ?? []) conn.send({ type: "user_deleted", userId });
     }
   }
 
@@ -280,6 +342,13 @@ export class Hub {
   private goOnline(conn: Connection, userId: string) {
     if (!this.online.has(userId)) this.online.set(userId, new Set());
     this.online.get(userId)!.add(conn);
+    conn.id ??= `c${++this.nextConnId}`;
+    this.announce(conn);
+  }
+
+  /** Tells the other instances that this socket is here (and, once its hello says, which install it is). */
+  private announce(conn: Connection) {
+    if (conn.id && conn.userId) this.background(this.presence.connected(conn.id, conn.userId, conn.deviceId ?? null), "presence");
   }
 
   private async handle(conn: Connection, frame: ClientFrame): Promise<void> {
@@ -298,6 +367,7 @@ export class Hub {
         }
         conn.v = frame.v ?? 1;
         conn.deviceId = frame.deviceId ?? undefined;
+        if (conn.deviceId) this.announce(conn);
         const rooms = await this.admitHello(conn.userId!, frame.rooms);
         const change = await this.store.setMemberships(conn.userId!, rooms, now);
         await this.members.added(conn.userId!, change.added);
@@ -480,37 +550,132 @@ export class Hub {
    *                           to its unconnected devices         the rest (v3); no push
    *   not connected           notification push                  notification push, at most one per window
    *
-   * The sender's other sockets get the message too (they didn't send it); the sending socket has its ack.
+   * The sender's other sockets get the message too (they didn't send it); the sending socket has its ack. Sockets on
+   * other instances get it through the bus: one event per instance holding any of the members' sockets, and that
+   * instance chooses message or hint per socket ([deliverLocal]). "Connected somewhere" counts every instance.
    */
   private async fanOut(origin: Connection, senderId: string, message: MsgFrame) {
     const members = await this.members.members(message.roomId);
     // The send just made the sender a member if they weren't one yet.
     if (!members.includes(senderId)) await this.members.added(senderId, [message.roomId]);
     const large = members.length > this.largeRoomMembers;
-    const hint: ServerFrame = { type: "room_hint", roomId: message.roomId, seq: message.seq };
+    const everyone = [...new Set([...members, senderId])];
+
+    this.deliverLocal(message, everyone, large, origin);
+    const remote = await this.remoteSockets(everyone);
+    const byInstance = new Map<string, string[]>();
+    for (const [userId, sockets] of remote) {
+      for (const instanceId of new Set(sockets.map((s) => s.instanceId))) {
+        if (!byInstance.has(instanceId)) byInstance.set(instanceId, []);
+        byInstance.get(instanceId)!.push(userId);
+      }
+    }
+    await Promise.all(
+      [...byInstance].map(([instanceId, recipients]) =>
+        this.bus.toInstance(instanceId, { kind: "deliver", message, recipients, large })
+      )
+    );
+
     const offline: string[] = [];
     const elsewhere: PushJob["recipients"] = [];
-
-    for (const member of new Set([...members, senderId])) {
-      const conns = this.online.get(member);
-      if (!conns || conns.size === 0) {
-        if (member !== senderId) offline.push(member);
+    for (const member of everyone) {
+      if (member === senderId) continue;
+      const here = [...(this.online.get(member) ?? [])];
+      const there = remote.get(member) ?? [];
+      if (here.length === 0 && there.length === 0) {
+        offline.push(member);
         continue;
       }
-      for (const c of conns) {
-        if (c === origin) continue;
-        c.send(large && (c.v ?? 1) >= V3 && c.focusedRoom !== message.roomId ? hint : message);
-      }
-      if (member === senderId || large) continue;
+      if (large) continue;
       // Only when every socket says which install it is: otherwise we'd push to the device that has the message.
-      const connected = [...conns].map((c) => c.deviceId);
-      if (connected.every((d): d is string => d !== undefined)) elsewhere.push({ userId: member, skipDeviceIds: connected });
+      const connected = [...here.map((c) => c.deviceId ?? null), ...there.map((s) => s.deviceId)];
+      if (connected.every((d): d is string => d !== null)) elsewhere.push({ userId: member, skipDeviceIds: connected });
     }
 
     if (offline.length > 0 && (!large || (await this.coalesceAllows(message.roomId)))) {
       this.pushes.enqueue({ message, mode: "notify", recipients: offline.map((userId) => ({ userId })) });
     }
     if (elsewhere.length > 0) this.pushes.enqueue({ message, mode: "silent", recipients: elsewhere });
+  }
+
+  /** The message to [recipients]' sockets on this instance, except [origin] (it has its ack). */
+  private deliverLocal(message: MsgFrame, recipients: string[], large: boolean, origin?: Connection) {
+    const hint: ServerFrame = { type: "room_hint", roomId: message.roomId, seq: message.seq };
+    for (const userId of recipients) {
+      for (const c of this.online.get(userId) ?? []) {
+        if (c === origin) continue;
+        c.send(large && (c.v ?? 1) >= V3 && c.focusedRoom !== message.roomId ? hint : message);
+      }
+    }
+  }
+
+  /**
+   * The users' sockets on other instances. When presence can't be read, nobody is reached there now: the bus is told
+   * delivery failed, so the instances resync once it works again, and the users count as not connected (they get a
+   * notification instead).
+   */
+  private async remoteSockets(userIds: string[]): Promise<Map<string, RemoteSocket[]>> {
+    try {
+      return await this.presence.remote(userIds);
+    } catch (e) {
+      console.warn("presence lookup failed; delivering on this instance only", e);
+      this.bus.deliveryFailed();
+      return new Map();
+    }
+  }
+
+  private async onClusterEvent(event: ClusterEvent): Promise<void> {
+    switch (event.kind) {
+      case "deliver":
+        this.deliverLocal(event.message, event.recipients, event.large);
+        return;
+      case "close_user":
+        this.closeLocal(event.userId, event.sid, event.exceptSid);
+        return;
+      case "rename":
+        this.renameLocal(event.userId, event.displayName);
+        return;
+      case "user_deleted":
+        this.tellDeletedLocal(event.userId, event.recipients);
+        return;
+      case "resync":
+        await this.recover(event.sinceMs);
+        return;
+    }
+  }
+
+  /**
+   * Live messages since [sinceMs] may not have reached this instance's sockets (see ClusterBus). Each socket is told
+   * which of its rooms got messages since then, in the form its app understands:
+   *
+   *   v5      one `resync` frame: the rooms and the first seq that may be missing; the app syncs them from before it
+   *   v3, v4  a `room_hint` per message (at most RESYNC_HINTS_PER_ROOM per room): the app syncs from before the lowest
+   *           one it doesn't have
+   *   v1, v2  the socket is closed (CLOSE_RESYNC); the app reconnects and syncs
+   *
+   * A socket whose hello hasn't come yet is left alone: its sync, still to come, reads the stored messages.
+   */
+  async recover(sinceMs: number): Promise<void> {
+    const users = [...this.online.keys()];
+    if (users.length === 0) return;
+    const missed = await this.store.missedSince(users, sinceMs, RESYNC_HINTS_PER_ROOM);
+    const byUser = new Map<string, typeof missed>();
+    for (const room of missed) byUser.set(room.userId, [...(byUser.get(room.userId) ?? []), room]);
+    let told = 0;
+    for (const [userId, rooms] of byUser) {
+      for (const conn of [...(this.online.get(userId) ?? [])]) {
+        if (conn.v === undefined) continue;
+        told++;
+        if (conn.v >= V5) {
+          conn.send({ type: "resync", rooms: rooms.map((r) => ({ roomId: r.roomId, fromSeq: r.seqs[0] })) });
+        } else if (conn.v >= V3) {
+          for (const r of rooms) for (const seq of r.seqs) conn.send({ type: "room_hint", roomId: r.roomId, seq });
+        } else {
+          conn.close(CLOSE_RESYNC, "resync");
+        }
+      }
+    }
+    if (told > 0) console.warn(`cluster: resynced ${told} sockets (${missed.length} user rooms) since ${new Date(sinceMs).toISOString()}`);
   }
 
   /** One notification fan-out per large room per window; the rest of the burst arrives with the next sync. */

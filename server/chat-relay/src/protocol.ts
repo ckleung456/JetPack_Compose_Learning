@@ -18,12 +18,18 @@
  * Version 4 adds `welcome`: the answer to a hello that says v >= 4, carrying the server's version, so the app knows it
  * may wait for answers to `join` and `leave` (an older server sends no welcome, and the app falls back to v3 behavior).
  *
+ * Version 5 adds `resync`: "messages in these rooms may not have reached you live; sync each one again from before
+ * [fromSeq]". With several server instances a live message can be lost between them (it is always stored first), and
+ * an app moves its sync watermark on live messages, so it may already be past the one it missed. The app lowers the
+ * room's watermark below [fromSeq] and syncs it. Apps before v5 get a `room_hint` per missed message instead (v3, v4)
+ * or have their socket closed so they reconnect and sync (v1, v2); see Hub.recover.
+ *
  * Also compatible, for any version: `join` and `leave` may carry a `reqId`. The server then answers with `join_result`
  * or `leave_result` once the change is stored, or with an `error` carrying that `reqId` if it failed, so the app knows
  * the server has the change. Without a `reqId` they stay fire-and-forget, as before. Any frame that fails on the
  * server is answered with an `internal` error carrying its `reqId` (and the message `id` for a `send`).
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Push channels a device can register: FCM (Google), HMS (Huawei), JPush (Xiaomi/OPPO/vivo/Honor/Meizu in China). */
 export const PUSH_PROVIDERS = ["fcm", "hms", "jpush"] as const;
@@ -76,6 +82,8 @@ export type ServerFrame =
   | SyncDoneFrame
   | { type: "history_result"; reqId: string; roomId: string; messages: MsgFrame[]; hasMore: boolean }
   | { type: "room_hint"; roomId: string; seq: number }
+  /** v5: sync these rooms again, from before [fromSeq] (live messages from that seq on may not have arrived). */
+  | { type: "resync"; rooms: { roomId: string; fromSeq: number }[] }
   /** Account [userId] was deleted: label the messages it sent "Deleted user". Sent to its rooms' connected members. */
   | { type: "user_deleted"; userId: string };
 

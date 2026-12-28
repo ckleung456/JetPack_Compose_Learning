@@ -775,6 +775,41 @@ class ChatRepositoryImplTest {
     }
 
     @Test
+    fun `a resync syncs from before the first missing seq, even when live messages moved the watermark past it`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":10}""")
+        // 11 was lost between server instances; 12 arrived live and moved the watermark past it.
+        socket.receive(msgJson("m12", seq = 12))
+        assertEquals(12L, dao.getRoom("hiking")?.syncedSeq)
+        socket.sent.clear()
+
+        socket.receive("""{"type":"resync","rooms":[{"roomId":"hiking","fromSeq":11},{"roomId":"unknown","fromSeq":1}]}""")
+
+        assertEquals(10L, dao.getRoom("hiking")?.syncedSeq)
+        assertEquals(listOf(SyncCursor("hiking", sinceSeq = 10L)), (socket.sentFrames().single() as ClientFrame.Sync).rooms)
+    }
+
+    @Test
+    fun `after a resync, live messages don't move the watermark until the room's sync is done`() = runTest {
+        val repo = repository()
+        repo.joined()
+        repo.onConnected()
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":10}""")
+        socket.receive("""{"type":"resync","rooms":[{"roomId":"hiking","fromSeq":8}]}""")
+        assertEquals(7L, dao.getRoom("hiking")?.syncedSeq)
+
+        socket.receive(msgJson("m13", seq = 13)) // arrives before the sync's answer
+        assertEquals(7L, dao.getRoom("hiking")?.syncedSeq)
+
+        socket.receive("""{"type":"sync_done","roomId":"hiking","upToSeq":13}""")
+        assertEquals(13L, dao.getRoom("hiking")?.syncedSeq)
+        socket.receive(msgJson("m14", seq = 14))
+        assertEquals(14L, dao.getRoom("hiking")?.syncedSeq)
+    }
+
+    @Test
     fun `the focused room is sent now and again on every connection`() = runTest {
         val repo = repository()
         repo.joined()
