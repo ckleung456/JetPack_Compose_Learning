@@ -14,4 +14,5 @@ object AuthTestTags {
     const val BIOMETRIC_OFFER = "auth_biometric_offer"
     const val BIOMETRIC_ENABLE = "auth_biometric_enable"
     const val BIOMETRIC_DECLINE = "auth_biometric_decline"
+    const val CONNECTION_BANNER = "auth_connection_banner"
 }

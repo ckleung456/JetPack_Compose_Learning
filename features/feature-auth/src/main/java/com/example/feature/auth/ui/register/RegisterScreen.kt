@@ -21,6 +21,7 @@ import com.example.feature.auth.model.domain.RegisterAction
 import com.example.feature.auth.model.domain.RegisterEvent
 import com.example.feature.auth.model.domain.RegisterState
 import com.example.feature.auth.model.domain.tests.AuthTestTags
+import com.example.feature.auth.ui.components.ConnectionBannerView
 import com.example.feature.auth.ui.components.AuthFormScaffold
 import com.example.feature.auth.ui.components.AuthTextField
 import com.example.feature.auth.ui.components.BiometricOfferDialog
@@ -61,6 +62,13 @@ fun RegisterScreen(
         title = stringResource(R.string.auth_register_title),
         subtitle = stringResource(R.string.auth_register_subtitle),
         modifier = modifier.testTag(AuthTestTags.REGISTER_SCREEN),
+        banner = {
+            state.connectionBanner?.let { banner ->
+                ConnectionBannerView(
+                    banner,
+                    onRetry = { onAction(RegisterAction.OnRetryConnection) })
+            }
+        },
     ) {
         AuthTextField(
             value = state.displayName,

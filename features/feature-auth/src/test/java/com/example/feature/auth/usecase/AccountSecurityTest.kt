@@ -1,5 +1,6 @@
 package com.example.feature.auth.usecase
 
+import com.example.feature.auth.testServerConfig
 import com.example.auth.biometric.BiometricChallenge
 import com.example.auth.mode.AppMode
 import com.example.domain.assistant.AppDestination
@@ -159,7 +160,7 @@ class AccountSecurityTest {
         setMode: SetServerModeUseCase = graph.setServerMode(),
     ): ServerSettingsViewModel {
         return ServerSettingsViewModel(
-            observeSettingsUseCase = ObserveServerSettingsUseCase(graph.modes, graph.sessions, graph.biometrics, graph.health),
+            observeSettingsUseCase = ObserveServerSettingsUseCase(graph.modes, graph.sessions, graph.biometrics, graph.health, graph.config),
             observeAssistantCommandsUseCase = ObserveAssistantCommandsUseCase(bus),
             reportAssistantOutcomeUseCase = ReportAssistantOutcomeUseCase(bus),
             handleServerModeCommandUseCase = HandleServerModeCommandUseCase(graph.modes, setMode),
@@ -171,6 +172,21 @@ class AccountSecurityTest {
             prepareBiometricEnrollmentUseCase = PrepareBiometricEnrollmentUseCase(graph.biometrics),
             saveBiometricPasswordUseCase = graph.saveBiometricPassword(),
         )
+    }
+
+    @Test
+    fun `debug offers the server switch, staging and release don't`() = runTest {
+        val debug = AuthTestGraph(backgroundScope).apply { signIn() }
+        assertEquals(true, viewModel(debug).state.value.settings?.showServerOption)
+
+        val release = AuthTestGraph(backgroundScope).apply {
+            serverOnly = true
+            modes.setMode(AppMode.SERVER)
+            signIn()
+        }
+        val settings = viewModel(release).state.value.settings
+        assertEquals(false, settings?.showServerOption)
+        assertEquals("sam@example.test", settings?.email) // the account part is still there
     }
 
     private fun ServerSettingsViewModel.fillPasswords(current: String, new: String) {
@@ -300,7 +316,7 @@ class AccountSecurityTest {
         val bus = AssistantCommandBus()
         val vm = viewModel(
             graph, bus,
-            SetServerModeUseCase(graph.modes, graph.sessions, graph.account, graph.checks, slowHealth),
+            SetServerModeUseCase(graph.modes, graph.sessions, graph.account, graph.checks, slowHealth, testServerConfig()),
         )
 
         bus.outcomes.test {

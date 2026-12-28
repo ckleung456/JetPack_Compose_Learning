@@ -3,6 +3,7 @@ package com.example.feature.auth.usecase
 import com.example.feature.auth.module.network.ServerReachability
 import com.example.auth.mode.AppMode
 import com.example.auth.mode.ServerModeRepository
+import com.example.auth.server.ServerConfig
 import com.example.auth.model.SessionState
 import com.example.auth.session.AccountActions
 import com.example.auth.session.SessionStateProvider
@@ -24,6 +25,7 @@ class SetServerModeUseCase @Inject constructor(
     private val account: AccountActions,
     private val checks: ServerCheckTracker,
     private val health: ServerHealthRepository,
+    private val config: ServerConfig,
 ) : FlowUseCase<AppMode, AppMode, AppMode>() {
 
     override fun isValidInput(input: AppMode) = input != AppMode.UNSET
@@ -32,6 +34,8 @@ class SetServerModeUseCase @Inject constructor(
         when (input) {
             AppMode.SERVER -> checkServer()
             AppMode.LOCAL -> {
+                // Staging and release have no no-server mode, whoever asks; refused before anyone is signed out.
+                if (config.serverOnly) throw ErrorExcept(ServerModeError.ServerOnly)
                 checks.set(ServerCheck.IDLE)
                 // Wait for the stored session to be read: a session still loading would otherwise be skipped here and
                 // then restored as signed in, leaving an account token behind while serverless.

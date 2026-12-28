@@ -23,6 +23,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.feature.auth.R
@@ -30,6 +35,8 @@ import com.example.feature.auth.model.domain.tests.AuthTestTags
 import com.example.feature.auth.model.domain.FormErrors
 import com.example.feature.auth.model.domain.LoginAction
 import com.example.feature.auth.model.domain.LoginState
+import com.example.feature.auth.model.domain.ConnectionBanner
+import com.example.feature.auth.model.domain.RegisterAction
 import com.example.feature.auth.model.domain.RegisterState
 import com.example.feature.auth.model.domain.tests.ServerSettingsTestTags
 import com.example.feature.auth.ui.login.LoginScreen
@@ -277,6 +284,56 @@ class AuthScreensUiTest {
         }
 
     private val signedIn = ServerSettings(AppMode.SERVER, "https://chat.example.test/", "sam@example.test", BiometricSetting.OFF)
+
+    /** The banner's Retry: a text link, exposed as a clickable node inside the banner's text. */
+    private fun clickRetryLink() {
+        compose.onNode(
+            hasClickAction() and hasAnyAncestor(hasTestTag(AuthTestTags.CONNECTION_BANNER)),
+            useUnmergedTree = true,
+        ).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    @Test
+    fun `the connection banner says to check the connection, and its retry link retries`() {
+        val actions = mutableListOf<LoginAction>()
+        var state by mutableStateOf(LoginState(connectionBanner = ConnectionBanner.SHOWN))
+        compose.setContent {
+            MaterialTheme { LoginScreen(state = state, onAction = { actions += it }) }
+        }
+        compose.onNodeWithTag(AuthTestTags.CONNECTION_BANNER).assertIsDisplayed()
+        compose.onNodeWithText("Can't connect. Check your internet connection.", substring = true).assertIsDisplayed()
+        clickRetryLink()
+        assertEquals(listOf<LoginAction>(LoginAction.OnRetryConnection), actions)
+
+        state = state.copy(connectionBanner = ConnectionBanner.RETRYING)
+        compose.onNodeWithText("Connecting…", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Retry", substring = true).assertDoesNotExist()
+
+        state = state.copy(connectionBanner = null)
+        compose.onNodeWithTag(AuthTestTags.CONNECTION_BANNER).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the register screen shows the same banner`() {
+        val actions = mutableListOf<RegisterAction>()
+        compose.setContent {
+            MaterialTheme {
+                RegisterScreen(state = RegisterState(connectionBanner = ConnectionBanner.SHOWN), onAction = { actions += it })
+            }
+        }
+        clickRetryLink()
+        assertEquals(listOf<RegisterAction>(RegisterAction.OnRetryConnection), actions)
+    }
+
+    @Test
+    fun `outside debug, settings has no server option`() {
+        showServerSettings(ServerSettingsState(settings = signedIn.copy(showServerOption = false)))
+
+        compose.onNodeWithTag(ServerSettingsTestTags.USE_SERVER).assertDoesNotExist()
+        compose.onNodeWithText("Use the local server").assertDoesNotExist()
+        compose.onNodeWithTag(ServerSettingsTestTags.SIGN_OUT).assertIsDisplayed()
+        compose.onNodeWithTag(ServerSettingsTestTags.CHANGE_PASSWORD).assertIsDisplayed()
+    }
 
     @Test
     fun `server settings show why the server can't be used`() {

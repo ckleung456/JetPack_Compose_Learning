@@ -1,5 +1,6 @@
 package com.example.feature.auth.ui
 
+import com.example.feature.auth.model.domain.ConnectionBanner
 import androidx.lifecycle.SavedStateHandle
 import com.example.auth.model.AuthError
 import com.example.auth.model.SessionState
@@ -32,7 +33,8 @@ class RegisterViewModelTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.viewModel(
         handle: SavedStateHandle = SavedStateHandle(),
-        biometricCapable: Boolean = false
+        biometricCapable: Boolean = false,
+        setUp: AuthTestGraph.() -> Unit = {},
     ): RegisterViewModel {
         // Unconfined on the test scheduler, so the session restore (started at construction) is done at once.
         graph = AuthTestGraph(
@@ -41,10 +43,12 @@ class RegisterViewModelTest {
             )
         )
         graph.biometrics.capable = biometricCapable
+        graph.setUp()
         return RegisterViewModel(
             handle,
             graph.register(),
-            graph.enrollmentFlow()
+            graph.enrollmentFlow(),
+            graph.connectionWatcher(),
         )
     }
 
@@ -99,14 +103,30 @@ class RegisterViewModelTest {
     }
 
     @Test
-    fun `offline shows a form error`() = runTest {
+    fun `offline shows the connection banner instead of a form error, and it goes when the network is back`() = runTest {
         val vm = viewModel()
         graph.remote.error = AuthError.Network
         vm.fill()
         vm.onAction(RegisterAction.OnSubmit)
 
-        assertEquals(UiText.StringResource(R.string.auth_error_network), vm.state.value.errors.form)
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+        assertNull(vm.state.value.errors.form)
         assertTrue(vm.state.value.canSubmit)
+
+        graph.network.state.value = false
+        graph.network.state.value = true
+        assertNull(vm.state.value.connectionBanner)
+    }
+
+    @Test
+    fun `the banner shows when the server can't be reached on open, and retry clears it`() = runTest {
+        val vm = viewModel(setUp = { health.reachable = false })
+        assertEquals(ConnectionBanner.SHOWN, vm.state.value.connectionBanner)
+
+        graph.health.reachable = true
+        vm.onAction(RegisterAction.OnRetryConnection)
+
+        assertNull(vm.state.value.connectionBanner)
     }
 
     @Test

@@ -28,6 +28,7 @@ import com.example.feature.auth.model.domain.LoginAction
 import com.example.feature.auth.model.domain.LoginEvent
 import com.example.feature.auth.model.domain.LoginState
 import com.example.feature.auth.model.domain.tests.AuthTestTags
+import com.example.feature.auth.ui.components.ConnectionBannerView
 import com.example.feature.auth.ui.components.AuthFormScaffold
 import com.example.feature.auth.ui.components.AuthTextField
 import com.example.feature.auth.ui.components.BiometricOfferDialog
@@ -69,6 +70,11 @@ fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit, modifier: Mo
         title = stringResource(R.string.auth_login_title),
         subtitle = stringResource(R.string.auth_login_subtitle),
         modifier = modifier.testTag(AuthTestTags.LOGIN_SCREEN),
+        banner = {
+            state.connectionBanner?.let { banner ->
+                ConnectionBannerView(banner, onRetry = { onAction(LoginAction.OnRetryConnection) })
+            }
+        },
     ) {
         AuthTextField(
             value = state.email,

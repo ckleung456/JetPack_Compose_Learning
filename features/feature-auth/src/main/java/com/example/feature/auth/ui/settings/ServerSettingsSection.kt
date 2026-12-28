@@ -75,19 +75,23 @@ fun ServerSettingsContent(
     val settings = state.settings ?: return
     Column(modifier = modifier) {
         if (state.isBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        SwitchRow(
-            title = stringResource(R.string.settings_use_server),
-            subtitle = stringResource(
-                if (settings.mode == AppMode.SERVER) R.string.settings_use_server_on else R.string.settings_use_server_off,
-                settings.serverUrl,
-            ),
-            checked = settings.mode == AppMode.SERVER,
-            enabled = !state.isBusy,
-            onCheckedChange = { onAction(ServerSettingsAction.OnUseServerChange(it)) },
-            testTag = ServerSettingsTestTags.USE_SERVER,
-        )
-        if (settings.biometric != BiometricSetting.UNAVAILABLE) {
-            HorizontalDivider()
+        // Debug only: staging and release always use the server, so there's nothing to choose.
+        if (settings.showServerOption) {
+            SwitchRow(
+                title = stringResource(R.string.settings_use_server),
+                subtitle = stringResource(
+                    if (settings.mode == AppMode.SERVER) R.string.settings_use_server_on else R.string.settings_use_server_off,
+                    settings.serverUrl,
+                ),
+                checked = settings.mode == AppMode.SERVER,
+                enabled = !state.isBusy,
+                onCheckedChange = { onAction(ServerSettingsAction.OnUseServerChange(it)) },
+                testTag = ServerSettingsTestTags.USE_SERVER,
+            )
+        }
+        val showBiometric = settings.biometric != BiometricSetting.UNAVAILABLE
+        if (showBiometric) {
+            if (settings.showServerOption) HorizontalDivider()
             SwitchRow(
                 title = stringResource(R.string.settings_biometric),
                 subtitle = stringResource(
@@ -104,7 +108,7 @@ fun ServerSettingsContent(
             )
         }
         if (settings.email != null) {
-            HorizontalDivider()
+            if (settings.showServerOption || showBiometric) HorizontalDivider()
             Text(
                 text = stringResource(R.string.settings_signed_in_as, settings.email),
                 style = MaterialTheme.typography.bodyMedium,
@@ -182,7 +186,11 @@ private fun ConfirmDialog(dialog: ServerSettingsDialog, onAction: (ServerSetting
                     stringResource(
                         when (dialog) {
                             is ServerSettingsDialog.ConfirmSignOut ->
-                                if (dialog.everywhere) R.string.settings_sign_out_everywhere else R.string.settings_sign_out
+                                if (dialog.everywhere) {
+                                    R.string.settings_sign_out_everywhere
+                                } else {
+                                    R.string.settings_sign_out
+                                }
 
                             else -> R.string.settings_confirm_local_title
                         }

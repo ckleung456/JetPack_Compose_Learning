@@ -19,6 +19,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.ElementsIntoSet
 import dagger.multibindings.IntoSet
 import com.example.domain.assistant.AssistantSkill
 import com.example.feature.auth.assistant.AuthAssistantSkill
@@ -30,6 +31,7 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Module
@@ -48,11 +50,18 @@ abstract class AuthFeatureModule {
     @IntoSet
     abstract fun bindSettingsSection(impl: ServerSettingsSection): SettingsSection
 
-    @Binds
-    @IntoSet
-    abstract fun bindAssistantSkill(impl: AuthAssistantSkill): AssistantSkill
-
     companion object {
+        /**
+         * The server-mode command, debug only: staging and release always use the server, so the assistant isn't
+         * offered "switch to local mode" there.
+         */
+        @Provides
+        @ElementsIntoSet
+        fun provideAssistantSkills(
+            config: ServerConfig,
+            skill: Provider<AuthAssistantSkill>,
+        ): Set<AssistantSkill> = if (config.serverOnly) emptySet() else setOf(skill.get())
+
         // The relay server's REST base comes from ServerConfig (the app's build type), e.g. http://10.0.2.2:8080/ in
         // debug; the clients carry its pins.
         @Provides

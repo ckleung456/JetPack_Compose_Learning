@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.auth.mode.AppMode
 import com.example.domain.usecase.UseCaseOutputWithStatus
 import com.example.feature.auth.model.domain.AppGate
+import com.example.feature.auth.usecase.EnsureServerModeUseCase
 import com.example.feature.auth.usecase.ObserveAppGateUseCase
 import com.example.feature.auth.usecase.SetServerModeUseCase
 import com.example.myapplication.model.domain.AppGateAction
@@ -20,20 +21,11 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
-/**
- * What the app shows in front of everything: splash, the server question, sign in, or the app.
- *
- * The state has one writer: [ObserveAppGateUseCase], which follows the mode, the session and the server check. So it
- * also follows changes that don't start here: signing in on the Login screen, signing out or switching mode in
- * Settings or through the assistant, a session ending on the server, and process restarts.
- *
- * Actions only start [SetServerModeUseCase]. Its result is not copied into the state: the mode it saves, and the
- * "checking" / "can't reach" it reports, come back through the gate.
- */
 @HiltViewModel
 class AuthGateViewModel @Inject constructor(
     observeGate: ObserveAppGateUseCase,
     private val setServerMode: SetServerModeUseCase,
+    ensureServerMode: EnsureServerModeUseCase,
 ) : ViewModel() {
 
     val state: StateFlow<AppGateState> = observeGate(Unit)
@@ -41,8 +33,11 @@ class AuthGateViewModel @Inject constructor(
         .map { it.result.toState() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppGateState.Splash)
 
-    /** The running mode change. A second tap while one runs is ignored, so two checks or sign-outs can't overlap. */
     private var modeChange: Job? = null
+
+    init {
+        ensureServerMode(Unit).onEach(::ignore).launchIn(viewModelScope)
+    }
 
     fun onAction(action: AppGateAction) {
         if (modeChange?.isActive == true) return
@@ -50,17 +45,15 @@ class AuthGateViewModel @Inject constructor(
             AppGateAction.OnUseServer -> AppMode.SERVER
             AppGateAction.OnContinueWithoutServer -> AppMode.LOCAL
         }
-        modeChange = setServerMode(mode)
-            .onEach { output ->
-                when (output) {
-                    // The gate itself follows the check ("checking", "can't reach") and the saved mode through
-                    // observeGate, so a step here has nothing more to show.
-                    is UseCaseOutputWithStatus.Progress,
-                    is UseCaseOutputWithStatus.Success,
-                    is UseCaseOutputWithStatus.Failed -> Unit
-                }
-            }
-            .launchIn(viewModelScope)
+        modeChange = setServerMode(mode).onEach(::ignore).launchIn(viewModelScope)
+    }
+
+    private fun ignore(output: UseCaseOutputWithStatus<*>) {
+        when (output) {
+            is UseCaseOutputWithStatus.Progress,
+            is UseCaseOutputWithStatus.Success,
+            is UseCaseOutputWithStatus.Failed -> Unit
+        }
     }
 
     private fun AppGate.toState(): AppGateState = when (this) {

@@ -12,6 +12,8 @@ import com.example.domain.EmptyResult
 import com.example.domain.Result
 import com.example.feature.auth.module.network.ServerCheckTracker
 import com.example.feature.auth.module.network.ServerHealthRepository
+import com.example.auth.server.ServerConfig
+import com.example.feature.auth.usecase.EnsureServerModeUseCase
 import com.example.feature.auth.usecase.ObserveAppGateUseCase
 import com.example.feature.auth.usecase.SetServerModeUseCase
 import com.example.myapplication.model.domain.AppGateAction
@@ -66,10 +68,15 @@ class AuthGateViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = AuthGateViewModel(
-        observeGate = ObserveAppGateUseCase(modes, sessionProvider, checks, health),
-        setServerMode = SetServerModeUseCase(modes, sessionProvider, account, checks, health),
-    )
+    /** [serverOnly]: staging or release, which always use the server. */
+    private fun viewModel(serverOnly: Boolean = false): AuthGateViewModel {
+        val config = ServerConfig(serverUrl, "ws://10.0.2.2:8080/ws", pins = emptyList(), serverOnly = serverOnly)
+        return AuthGateViewModel(
+            observeGate = ObserveAppGateUseCase(modes, sessionProvider, checks, health, config),
+            setServerMode = SetServerModeUseCase(modes, sessionProvider, account, checks, health, config),
+            ensureServerMode = EnsureServerModeUseCase(config, modes),
+        )
+    }
 
     private fun ask(isChecking: Boolean = false, isUnreachable: Boolean = false) =
         AppGateState.AskServerMode(serverUrl, isChecking, isUnreachable)
@@ -182,6 +189,36 @@ class AuthGateViewModelTest {
         assertEquals(1, health.checks)
         assertEquals(AppMode.SERVER, modes.state.value)
         assertEquals(emptyList<Boolean>(), signOuts)
+    }
+
+    @Test
+    fun `staging and release open sign in without asking or checking, also offline`() = runTest {
+        health.reachable = false
+
+        val vm = viewModel(serverOnly = true)
+
+        assertEquals(AppGateState.SignIn, vm.state.value)
+        assertEquals(AppMode.SERVER, modes.state.value)
+        assertEquals(0, health.checks)
+    }
+
+    @Test
+    fun `staging and release open the app when signed in, with no check`() = runTest {
+        modes.state.value = AppMode.SERVER
+        sessions.value = SessionState.SignedIn(user)
+
+        assertEquals(AppGateState.App, viewModel(serverOnly = true).state.value)
+        assertEquals(0, health.checks)
+    }
+
+    @Test
+    fun `staging and release ignore a request for no-server mode`() = runTest {
+        val vm = viewModel(serverOnly = true)
+
+        vm.onAction(AppGateAction.OnContinueWithoutServer)
+
+        assertEquals(AppMode.SERVER, modes.state.value)
+        assertEquals(AppGateState.SignIn, vm.state.value)
     }
 
     private class FakeModes : ServerModeRepository {

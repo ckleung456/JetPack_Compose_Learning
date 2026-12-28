@@ -29,13 +29,17 @@ object AppModule {
         .fallbackToDestructiveMigration(dropAllTables = true) // Only for versions without a written migration (before 2).
         .build()
 
-    /** The app's own server for this build type, with its pins (none in debug); see app/build.gradle.kts. */
+    /**
+     * The app's own server for this build type, with its pins (none in debug), and whether the build only uses the
+     * server (staging and release); see app/build.gradle.kts.
+     */
     @Provides
     @Singleton
     fun provideServerConfig(): ServerConfig = ServerConfig(
         apiBaseUrl = BuildConfig.SERVER_API_BASE_URL.let { if (it.endsWith("/")) it else "$it/" },
         webSocketUrl = BuildConfig.SERVER_WS_URL,
         pins = ServerConfig.parsePins(BuildConfig.SERVER_PINS),
+        serverOnly = BuildConfig.SERVER_ONLY,
     )
 
     @Provides

@@ -3,6 +3,7 @@ package com.example.feature.auth.usecase
 import com.example.auth.biometric.BiometricCredentialStore
 import com.example.auth.mode.AppMode
 import com.example.auth.mode.ServerModeRepository
+import com.example.auth.server.ServerConfig
 import com.example.auth.model.SessionState
 import com.example.auth.session.SessionStateProvider
 import com.example.domain.usecase.UseCaseOutputWithStatus
@@ -21,6 +22,7 @@ class ObserveServerSettingsUseCase @Inject constructor(
     private val sessions: SessionStateProvider,
     private val biometrics: BiometricCredentialStore,
     private val health: ServerHealthRepository,
+    private val config: ServerConfig,
 ) : FlowUseCase<Unit, ServerSettings, ServerSettings>() {
 
     override suspend fun flowWork(input: Unit): Flow<ServerSettings> = combine(
@@ -40,7 +42,8 @@ class ObserveServerSettingsUseCase @Inject constructor(
             mode = mode,
             serverUrl = health.serverUrl,
             email = email,
-            biometric = biometric
+            biometric = biometric,
+            showServerOption = !config.serverOnly,
         )
     }.distinctUntilChanged()
 

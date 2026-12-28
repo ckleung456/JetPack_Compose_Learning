@@ -28,6 +28,10 @@ The images in this folder are shown in the [screenshots gallery](../screenshots.
 - For `settings-delete-account.png` and `chat-deleted-user.png`, register a second account, create a room and post in it, then delete that account from Settings, capturing the dialog first. Sign in as another account, search for the room and join it: the deleted account's messages show **Deleted user**.
 - Password dialogs: close the keyboard with its collapse button before capturing, so the whole dialog shows.
 
+**Connection banner (`auth-connection-banner.png`).** A staging build (`./gradlew :app:installStaging` with the
+staging pins and `STAGING_CA_CERT` set) on a fresh install, with the TLS server (`npm run tls:dev`) stopped: Sign in
+opens with the banner.
+
 **Fingerprint (`auth-biometric-*.png`, `auth-login-fingerprint.png`).**
 1. Fingerprint sign-in needs a screen lock and an enrolled fingerprint. Set a PIN with `adb shell locksettings set-pin 1111`.
 2. Open enrollment with `adb shell am start -a android.settings.FINGERPRINT_ENROLL`.
