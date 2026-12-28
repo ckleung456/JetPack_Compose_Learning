@@ -74,7 +74,7 @@ export class StreamPushQueue implements PushQueue {
     this.reader = await connectDuplicate(this.redis, "push reader");
     this.loop = this.readLoop();
     const every = Math.max(1_000, Math.floor((this.options.claimIdleMs ?? 60_000) / 2));
-    this.claimTimer = setInterval(() => void this.claimStale().catch((e) => console.warn("push claim failed", e)), every);
+    this.claimTimer = setInterval(() => void this.claimStale().catch((e) => console.warn(`push claim failed: ${(e as Error).message}`)), every);
     this.claimTimer.unref();
   }
 

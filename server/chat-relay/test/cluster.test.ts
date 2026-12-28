@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryBroker, type MemoryClusterBus } from "../src/cluster/bus.js";
 import type { Presence, RemoteSocket } from "../src/cluster/presence.js";
-import { CLOSE_RESYNC, CLOSE_UNAUTHORIZED, Hub, type Connection } from "../src/hub.js";
+import { CLOSE_RESYNC, CLOSE_UNAUTHORIZED, Hub, type Connection, type HubOptions } from "../src/hub.js";
 import { MemoryMembers } from "../src/members/index.js";
 import type { MsgFrame, ServerFrame } from "../src/protocol.js";
 import type { PushOptions, PushSender } from "../src/push.js";
@@ -48,10 +48,12 @@ class FakePush implements PushSender {
 class SharedPresence {
   sockets = new Map<string, { instanceId: string; userId: string; deviceId: string | null }>();
   dead = new Set<string>();
+  instances = new Set<string>();
   failing = false;
 
   for(instanceId: string): Presence {
     const table = this;
+    table.instances.add(instanceId);
     return {
       kind: "redis",
       async connected(connId, userId, deviceId) {
@@ -68,6 +70,10 @@ class SharedPresence {
           result.set(s.userId, [...(result.get(s.userId) ?? []), { instanceId: s.instanceId, deviceId: s.deviceId }]);
         }
         return result;
+      },
+      async othersLiveSince() {
+        if (table.failing) throw new Error("redis down");
+        return [...table.instances].some((id) => id !== instanceId && !table.dead.has(id));
       },
       async start() {},
       async stop() {
@@ -89,7 +95,7 @@ describe("several instances", () => {
   let published: { channel: string; kind: string }[];
   const instances = new Map<string, { hub: Hub; bus: MemoryClusterBus; push: FakePush }>();
 
-  const instance = async (id: string, largeRoomMembers?: number) => {
+  const instance = async (id: string, largeRoomMembers?: number, extra: Partial<HubOptions> = {}) => {
     const bus = broker.bus(id, { now: () => clock, silentAfterMs: 10_000, clockMarginMs: 5_000 });
     const push = new FakePush();
     const seq = shared.seq;
@@ -106,6 +112,8 @@ describe("several instances", () => {
       largeRoomMembers,
       pushCoalesceMs: 60_000,
       now: () => clock,
+      gapRecheckMs: 0,
+      ...extra,
     });
     await hub.start();
     instances.set(id, { hub, bus, push });
@@ -243,7 +251,7 @@ describe("several instances", () => {
       const a = await instance("A");
       await instance("B");
       const alice = await connect(a, "alice");
-      await store.addMember("bob", "hiking", 0);
+      await store.addMember("bob", "hiking");
       await shared.members.added("bob", ["hiking"]);
       await device("bob", "phone");
 
@@ -463,5 +471,115 @@ describe("several instances", () => {
 
     expect(presence.sockets.size).toBe(0);
     await a.stop();
+  });
+
+  describe("after Redis restarts", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A gap on [id]'s own subscription: the drop, then a ping that comes back. */
+    const gap = async (id: string) => {
+      const bus = instances.get(id)!.bus;
+      clock += 1_000;
+      bus.dropSubscription();
+      clock += 1_000;
+      await bus.check();
+      await settle();
+      await settle();
+    };
+
+    it("a single instance skips the resync after a gap: its own sockets are reached directly, nothing was lost", async () => {
+      const a = await instance("A");
+      const alice = await connect(a, "alice");
+      const bob = await connect(a, "bob");
+      await send(a, alice, "m1");
+
+      await gap("A");
+
+      expect(bob.of("msg").map((m) => m.id)).toEqual(["m1"]);
+      expect(bob.of("resync")).toEqual([]);
+    });
+
+    it("with no other instance in sight yet, waits a heartbeat for theirs before deciding it's alone", async () => {
+      const a = await instance("A", undefined, { gapRecheckMs: 30 });
+      const alice = await connect(a, "alice");
+      const bob = await connect(a, "bob");
+      await send(a, alice, "m1");
+      presence.instances.clear(); // Redis restarted empty
+      presence.instances.add("A");
+
+      const bus = instances.get("A")!.bus;
+      bus.dropSubscription();
+      await bus.check();
+      presence.instances.add("B"); // B's heartbeat is back within the wait
+      await new Promise((r) => setTimeout(r, 60));
+      await settle();
+
+      expect(bob.of("resync")).toEqual([{ type: "resync", rooms: [{ roomId: "hiking", fromSeq: 1 }] }]);
+    });
+
+    it("resyncs when presence can't be read, the safe side", async () => {
+      const a = await instance("A");
+      const alice = await connect(a, "alice");
+      const bob = await connect(a, "bob");
+      await send(a, alice, "m1");
+      presence.failing = true;
+
+      await gap("A");
+
+      expect(bob.of("resync")).toHaveLength(1);
+    });
+
+    it("resyncs up to resyncPerSecond sockets at once", async () => {
+      const a = await instance("A", undefined, { resyncPerSecond: 10 });
+      const alice = await connect(a, "alice");
+      const others = await Promise.all(["b", "c", "d", "e"].map((u) => connect(a, u)));
+      await send(a, alice, "m1");
+
+      await a.recover(0);
+
+      for (const conn of [alice, ...others]) expect(conn.of("resync")).toHaveLength(1);
+    });
+
+    it("spreads more than that at random over count / resyncPerSecond seconds, skipping sockets closed meanwhile", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let n = 0;
+      const a = await instance("A", undefined, { resyncPerSecond: 10, random: () => (n++ % 30) / 30 });
+      const users = Array.from({ length: 30 }, (_, i) => `u${i}`);
+      const conns: FakeConn[] = [];
+      for (const u of users) conns.push(await connect(a, u, `${u}-phone`, u === "u29" ? 2 : 5));
+      await send(a, conns[0], "m1");
+      const told = () => conns.filter((c) => c.of("resync").length > 0 || c.closed).length;
+
+      await a.recover(0);
+      a.disconnected(conns[28]); // its turn (delay 28/30 of the window) comes after it closed
+
+      expect(told()).toBe(0); // every turn is a timer, even one drawn at 0
+      vi.advanceTimersByTime(1_500); // half of the 3 s window: delays 0, 100 ... 1,500 ms (one may be the closed one)
+      expect(told()).toBeGreaterThanOrEqual(15);
+      expect(told()).toBeLessThanOrEqual(16);
+      vi.advanceTimersByTime(1_500);
+      expect(told()).toBe(29); // all but the closed one
+      expect(conns[28].of("resync")).toEqual([]);
+      expect(conns[29].closed?.code).toBe(CLOSE_RESYNC); // a v2 app is spread the same way, then closed
+    });
+
+    it("caps the window at resyncMaxSpreadMs, and stop() cancels resyncs still waiting", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const a = await instance("A", undefined, { resyncPerSecond: 1, resyncMaxSpreadMs: 1_000, random: () => 0.99 });
+      const conns: FakeConn[] = [];
+      for (const u of ["u1", "u2", "u3", "u4"]) conns.push(await connect(a, u));
+      await send(a, conns[0], "m1");
+
+      await a.recover(0); // 4 sockets at 1/s would be 4 s; capped to 1 s
+      vi.advanceTimersByTime(1_000);
+      expect(conns.every((c) => c.of("resync").length === 1)).toBe(true);
+
+      await a.recover(0);
+      await a.stop();
+      vi.advanceTimersByTime(1_000);
+      expect(conns.every((c) => c.of("resync").length === 1)).toBe(true);
+    });
   });
 });

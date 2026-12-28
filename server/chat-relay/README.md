@@ -44,7 +44,22 @@ the user scrolls back. A socket that stops reading (over 1 MiB unsent) is droppe
 ## Several instances
 
 With `REDIS_URL` set, any number of server processes can run behind a load balancer that passes WebSockets through.
-No sticky sessions: any instance takes any socket. Each instance holds its own sockets; Redis connects them:
+No sticky sessions: any instance takes any socket. Each instance holds its own sockets; Redis connects them.
+
+**Which mode am I in?** The mode follows from whether Redis is configured, not from the environment: the same code
+runs locally, on staging and in production, and the startup log says which (`Modes: ... cluster=single|redis`).
+
+| How it runs | Mode | What runs |
+|---|---|---|
+| `npm run dev`, no `REDIS_URL` | `cluster=single` | One process delivers to its own sockets. No pub/sub, presence, resync or Redis reconnects: none of this section applies |
+| One instance with Redis (`docker compose --profile relay`) | `cluster=redis`, alone | Sessions and the push stream in Redis, so [persistence](#redis-restarts-and-failover) matters. Presence and pings run but cost little, and a gap with no other instance in sight resyncs nothing |
+| Several instances (`--profile cluster`, production) | `cluster=redis` | All of it |
+
+There is deliberately no switch to turn the cluster parts off while using Redis: an instance scaled out with them off
+wouldn't fail, it would just not forward messages to the others' sockets, and their users would get pushes instead.
+
+| Redis | What for |
+|---|---|
 
 | Redis | What for |
 |---|---|
@@ -82,6 +97,27 @@ can't be written, the job runs on the instance that queued it.
 
 Needs Redis 6.2 or later, one node (or Sentinel): the Lua scripts use several keys at once, which Redis Cluster
 only allows within one hash slot.
+
+### Redis restarts and failover
+
+**Run Redis with persistence:** `appendonly yes` with `appendfsync everysec` (loses at most about a second), or a
+managed Redis with persistence and a replica. Redis holds the refresh-token sessions: restarting it empty signs
+everyone out, and also clears rate-limit windows and idempotency keys. The rest recovers by itself:
+
+| After Redis comes back | What happens |
+|---|---|
+| Connections | Every connection (main, subscriber, push reader) reconnects after a random wait between 0 and min(3 s, 100 ms × 2^attempt): exponential so a long outage costs a few attempts a minute, random over the whole range ("full jitter") so the instances don't retry in step. Meanwhile commands fail at once instead of queueing |
+| Failover | An old primary that became a replica answers writes with `READONLY`; that reconnects the connection, which then reaches the new primary |
+| Subscriptions | ioredis subscribes again; the drop counts as a gap (see Lost events) |
+| Presence | Each instance's heartbeat (every 5 s) returns the previous one. If that is missing (Redis restarted empty) or older than 20 s (this instance stalled, and the others may have deleted its sockets as dead), the instance writes all its sockets again. Every 10 min it does so anyway, renewing their 24 h TTL. Until then, messages for those users are pushed instead of forwarded |
+| Seq counters | A missing counter is seeded from the database's highest seq: seqs never repeat |
+| Push stream | A missing consumer group is created again, from the start of the stream |
+| Resync | Every instance resyncs at about the same moment, and each socket told syncs right away. Up to 200 sockets per instance are told at once; more are spread at random over count / 200 seconds, at most 30 s, so the database sees a steady load rather than everyone in the same second. An instance that had no other instance in sight since the gap (checked again after one heartbeat, in case theirs aren't back yet) resyncs nothing: its own sockets never go through Redis |
+
+**Probes.** Use `/readyz` for readiness only, never for liveness. It fails while this instance's subscription is
+silent or Redis is down; as readiness that only stops new traffic, which couldn't sign in meanwhile anyway. As a
+liveness probe, one Redis blip would restart every instance at once and reconnect every client, the worst herd there
+is. `/healthz` answers as long as the process runs: use that for liveness.
 
 Try it: `JWT_SECRET=$(openssl rand -base64 48) docker compose --profile cluster up --build` runs two instances behind
 nginx on `:8080`.
@@ -387,6 +423,7 @@ through JPush, which routes each push through that brand's own channel; see
   way in, private rooms left out of search, and owners able to remove members. Room ids would then stop being the
   name, so two private rooms could share one.
 - Several instances need one Redis node (or Sentinel), not Redis Cluster; see [Several instances](#several-instances).
+  Redis should persist (AOF): restarting it empty signs everyone out; see [Redis restarts](#redis-restarts-and-failover).
   Without Redis, one process holds every connection.
 - `sentAt` is increasing per instance, not across them (clock skew). Order is by `seq`; apps before v2, which sync by
   time, could miss a message stored by another instance.

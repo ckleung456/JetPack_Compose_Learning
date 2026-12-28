@@ -18,6 +18,11 @@ export interface Presence {
   disconnected(connId: string, userId: string): Promise<void>;
   /** Per user of [userIds], their sockets on live instances other than this one (users with none left out). */
   remote(userIds: string[]): Promise<Map<string, RemoteSocket[]>>;
+  /**
+   * Whether another instance was live at any time since [sinceMs] (and so may have published to this one). False
+   * when this instance is alone: nothing could have been lost in transit, every socket is its own.
+   */
+  othersLiveSince(sinceMs: number): Promise<boolean>;
   start(): Promise<void>;
   /** Leaves: this instance's sockets stop counting, at once rather than when its heartbeat runs out. */
   stop(): Promise<void>;
@@ -30,6 +35,9 @@ export class LocalPresence implements Presence {
   async disconnected(): Promise<void> {}
   async remote(): Promise<Map<string, RemoteSocket[]>> {
     return new Map();
+  }
+  async othersLiveSince(): Promise<boolean> {
+    return false;
   }
   async start(): Promise<void> {}
   async stop(): Promise<void> {}
@@ -44,19 +52,46 @@ export class LocalPresence implements Presence {
  * An instance is live while its heartbeat is newer than DEAD_AFTER_MS. The sockets of one that stopped without
  * leaving (a crash) are ignored at once and deleted as they are read. Times come from Redis (TIME), not from each
  * instance's clock, so clock skew between instances can't make one look dead or alive.
+ *
+ * Redis only caches presence: each instance's own sockets (in its memory) are the truth, and it writes them all again
+ * whenever Redis may have lost them. Its heartbeat returns the previous one; when that is missing (Redis restarted
+ * empty, or failed over to a replica that didn't have it) or older than DEAD_AFTER_MS (this instance stalled, and the
+ * others may have deleted its sockets as dead), the instance rewrites every socket. It also rewrites them every
+ * RENEW_MS, which renews the hashes' TTL for sockets that stay open longer than PRESENCE_TTL_MS.
  */
 const INSTANCES = "relay:instances";
 export const HEARTBEAT_MS = 5_000;
 export const DEAD_AFTER_MS = 20_000;
 /** A presence hash nobody wrote to for this long expires (a user whose instance died and who never came back). */
 const PRESENCE_TTL_MS = 24 * 60 * 60_000;
+/** How often an instance writes all its sockets again anyway (renewing the TTL), well within PRESENCE_TTL_MS. */
+export const RENEW_MS = 10 * 60_000;
+/** Sockets written per EVAL when rewriting: big enough to be quick, small enough not to hold Redis up. */
+const REWRITE_BATCH = 500;
 
 const now = `local t = redis.call('TIME'); local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)`;
 
-/** KEYS[1] = relay:instances; ARGV[1] = instanceId. */
+/** KEYS[1] = relay:instances; ARGV[1] = instanceId. Returns {now, previous heartbeat or -1}. */
 const HEARTBEAT = `${now}
+local prev = redis.call('ZSCORE', KEYS[1], ARGV[1])
 redis.call('ZADD', KEYS[1], now, ARGV[1])
-return now`;
+if prev == false then return {now, -1} end
+return {now, tonumber(prev)}`;
+
+/** KEYS = presence:{uid}...; ARGV = ttl, then a field and a deviceId per key. */
+const REWRITE = `
+for i = 1, #KEYS do
+  redis.call('HSET', KEYS[i], ARGV[2 * i], ARGV[2 * i + 1])
+  redis.call('PEXPIRE', KEYS[i], ARGV[1])
+end
+return #KEYS`;
+
+/** KEYS[1] = relay:instances; ARGV[1] = this instance, ARGV[2] = since (ms). 1 if another instance beat since then. */
+const OTHERS_SINCE = `
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[2], '+inf')) do
+  if id ~= ARGV[1] then return 1 end
+end
+return 0`;
 
 /** KEYS[1] = presence:{uid}; ARGV = field, deviceId, ttl. */
 const CONNECT = `
@@ -98,22 +133,28 @@ return out`;
 
 export class RedisPresence implements Presence {
   readonly kind = "redis" as const;
-  /** This instance's sockets (connId -> userId), to remove them when it leaves. */
-  private mine = new Map<string, string>();
+  /** This instance's sockets: to write them again when Redis may have lost them, and to remove them when it leaves. */
+  private mine = new Map<string, { userId: string; deviceId: string | null }>();
   private timer?: NodeJS.Timeout;
+  /** Redis time of the last full rewrite. */
+  private renewedAt = 0;
 
   constructor(
     private readonly redis: RedisLike,
     private readonly instanceId: string,
-    private readonly options: { heartbeatMs?: number; deadAfterMs?: number } = {}
+    private readonly options: { heartbeatMs?: number; deadAfterMs?: number; renewMs?: number } = {}
   ) {}
+
+  private get deadAfterMs() {
+    return this.options.deadAfterMs ?? DEAD_AFTER_MS;
+  }
 
   private field(connId: string) {
     return `${this.instanceId}|${connId}`;
   }
 
   async connected(connId: string, userId: string, deviceId: string | null): Promise<void> {
-    this.mine.set(connId, userId);
+    this.mine.set(connId, { userId, deviceId });
     await this.redis.eval(CONNECT, 1, `presence:${userId}`, this.field(connId), deviceId ?? "", PRESENCE_TTL_MS);
   }
 
@@ -132,7 +173,7 @@ export class RedisPresence implements Presence {
       INSTANCES,
       ...keys,
       this.instanceId,
-      this.options.deadAfterMs ?? DEAD_AFTER_MS
+      this.deadAfterMs
     )) as string[][];
     userIds.forEach((userId, i) => {
       const flat = lists[i] ?? [];
@@ -148,18 +189,49 @@ export class RedisPresence implements Presence {
     await this.heartbeat();
     const every = this.options.heartbeatMs ?? HEARTBEAT_MS;
     if (every > 0) {
-      this.timer = setInterval(() => void this.heartbeat().catch((e) => console.warn("presence heartbeat failed", e)), every);
+      this.timer = setInterval(() => void this.heartbeat().catch((e) => console.warn(`presence heartbeat failed: ${(e as Error).message}`)), every);
       this.timer.unref();
     }
   }
 
+  async othersLiveSince(sinceMs: number): Promise<boolean> {
+    // An instance whose last heartbeat is less than DEAD_AFTER_MS before [sinceMs] was still live then.
+    const from = Math.floor(sinceMs - this.deadAfterMs);
+    return Number(await this.redis.eval(OTHERS_SINCE, 1, INSTANCES, this.instanceId, from)) === 1;
+  }
+
+  /** Marks this instance live; writes all its sockets again if Redis may have lost them, or the TTL is due. */
   async heartbeat(): Promise<void> {
-    await this.redis.eval(HEARTBEAT, 1, INSTANCES, this.instanceId);
+    const [now, prev] = (await this.redis.eval(HEARTBEAT, 1, INSTANCES, this.instanceId)) as [number, number];
+    const lost = prev < 0 || now - prev >= this.deadAfterMs;
+    const due = now - this.renewedAt >= (this.options.renewMs ?? RENEW_MS);
+    if (!lost && !due) return;
+    if (lost && this.mine.size > 0) {
+      console.warn(`presence: ${prev < 0 ? "this instance was missing from Redis" : "heartbeat was stale"}; writing ${this.mine.size} sockets again`);
+    }
+    await this.rewriteAll();
+    this.renewedAt = now;
+  }
+
+  /**
+   * Writes every socket of this instance again. All batches are sent in one go, before any await: Redis runs one
+   * connection's commands in order, so a socket that closes meanwhile (its HDEL is sent after) isn't written back.
+   */
+  private async rewriteAll(): Promise<void> {
+    const entries = [...this.mine];
+    const batches: Promise<unknown>[] = [];
+    for (let i = 0; i < entries.length; i += REWRITE_BATCH) {
+      const batch = entries.slice(i, i + REWRITE_BATCH);
+      const keys = batch.map(([, s]) => `presence:${s.userId}`);
+      const args = batch.flatMap(([connId, s]) => [this.field(connId), s.deviceId ?? ""]);
+      batches.push(this.redis.eval(REWRITE, keys.length, ...keys, PRESENCE_TTL_MS, ...args));
+    }
+    await Promise.all(batches);
   }
 
   async stop(): Promise<void> {
     clearInterval(this.timer);
-    const byUser = [...this.mine].map(([connId, userId]) => this.disconnected(connId, userId));
+    const byUser = [...this.mine].map(([connId, s]) => this.disconnected(connId, s.userId));
     await Promise.allSettled(byUser);
     await this.redis.eval("return redis.call('ZREM', KEYS[1], ARGV[1])", 1, INSTANCES, this.instanceId);
   }

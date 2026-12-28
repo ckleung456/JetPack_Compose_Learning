@@ -28,6 +28,38 @@ export interface RedisConnection extends RedisClient {
   on(event: "ready" | "close" | "error", listener: (...args: unknown[]) => void): unknown;
 }
 
+/** Reconnect delays: exponential from RETRY_BASE_MS, capped at RETRY_CAP_MS, with full jitter. */
+export const RETRY_BASE_MS = 100;
+export const RETRY_CAP_MS = 3_000;
+
+/**
+ * The wait before reconnect attempt [attempt] (1, 2, ...): a random time between 0 and min(cap, base * 2^(attempt-1)).
+ * Exponential, so a long outage costs a few attempts a minute; random over the whole range ("full jitter"), so the
+ * connections of every instance don't retry in step after Redis comes back.
+ */
+export function retryDelay(attempt: number, random: () => number = Math.random): number {
+  const ceiling = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** Math.max(0, Math.min(attempt - 1, 20)));
+  return Math.floor(random() * ceiling);
+}
+
+/**
+ * Whether an error means "this connection is to the wrong server": after a failover the old primary becomes a
+ * replica and refuses writes with READONLY, while the connection itself stays up. 1 = reconnect (which reaches the
+ * new primary); the failed command still fails, and its caller's own retry goes to the new one.
+ */
+export function reconnectOnError(error: Error): 1 | false {
+  return error.message.startsWith("READONLY") ? 1 : false;
+}
+
+/** Options for every connection (duplicate() copies them, so the subscriber and the stream reader get them too). */
+export const REDIS_OPTIONS = {
+  lazyConnect: true,
+  maxRetriesPerRequest: 2,
+  enableOfflineQueue: false,
+  retryStrategy: (attempt: number) => retryDelay(attempt),
+  reconnectOnError,
+};
+
 interface RedisCtor {
   new (url: string, options: Record<string, unknown>): RedisConnection;
 }
@@ -45,7 +77,7 @@ export async function connectRedis(url: string | undefined, production: boolean)
     console.warn("REDIS_URL is set but 'ioredis' is not installed; using in-memory sessions/limits/sequences");
     return null;
   }
-  const client = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 2, enableOfflineQueue: false });
+  const client = new Redis(url, REDIS_OPTIONS);
   try {
     await client.connect();
     await client.ping();
