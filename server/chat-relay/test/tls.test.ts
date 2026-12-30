@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { loadConfig, type Config } from "../src/config.js";
 import { trustFunction } from "../src/http/proxy.js";
-import { trustFunction } from "../src/http/proxy.js";
 import { isSecureRequest } from "../src/http/tls.js";
 import { createRelay, type Relay } from "../src/server.js";
 

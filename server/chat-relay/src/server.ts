@@ -9,6 +9,7 @@ import { MemoryIdempotencyStore, RedisIdempotencyStore } from "./auth/idempotenc
 import { MemorySessionStore, RedisSessionStore } from "./auth/sessions.js";
 import { TokenService } from "./auth/tokens.js";
 import { RedisClusterBus } from "./cluster/bus.js";
+import { Metrics, processMetrics } from "./infra/metrics.js";
 import { RedisPresence } from "./cluster/presence.js";
 import { StreamPushQueue } from "./delivery/streamPushQueue.js";
 import { buildApp } from "./http/app.js";
@@ -16,7 +17,7 @@ import { attachWebSocket } from "./http/ws.js";
 import { forwardedFor } from "./http/proxy.js";
 import { loadTransport } from "./http/tls.js";
 import { Hub } from "./hub.js";
-import { connectRedis } from "./infra/redis.js";
+import { closeRedis, connectRedis, timedRedis } from "./infra/redis.js";
 import { MemoryMembers, RedisMembers } from "./members/index.js";
 import { FcmSender, HmsSender, JPushSender, RoutingPushSender, type PushSender } from "./push.js";
 import { MemoryRateLimiter, RedisRateLimiter } from "./ratelimit/index.js";
@@ -32,10 +33,12 @@ export interface Relay {
   stores: Stores;
   /** Whether this process serves TLS itself (else plain HTTP, maybe behind a TLS-terminating proxy). */
   tls: boolean;
+  /** What /metrics serves (on the main port, or on METRICS_PORT; see Config.metricsPort). */
+  metrics: Metrics;
   /** Which implementation backs each part: real infrastructure, or the local fallback. */
   modes: {
     db: "postgres" | "sqlite";
-    redis: "redis" | "memory";
+    redis: "redis" | "sentinel" | "memory";
     cluster: "redis" | "single";
     jwt: "jose" | "mock";
     push: string;
@@ -75,7 +78,10 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     // Anonymous ids are arbitrary strings; the Postgres schema keys users by uuid.
     throw new Error("AUTH_REQUIRED=false (anonymous mode) only works with the SQLite store");
   }
-  const redis = await connectRedis(config.redisUrl, config.production);
+  const metrics = new Metrics();
+  processMetrics(metrics);
+  const connected = await connectRedis(config.redisSentinel ?? config.redisUrl, config.production);
+  const redis = connected ? timedRedis(connected, metrics) : null;
   const jwt = await createJwtCodec(config.jwtSecret, config.jwtIssuer, config.production);
 
   const sessions = redis ? new RedisSessionStore(redis) : new MemorySessionStore();
@@ -109,8 +115,8 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     seq,
     limiter,
     members,
-    bus: redis ? new RedisClusterBus(redis, instanceId) : undefined,
-    presence: redis ? new RedisPresence(redis, instanceId) : undefined,
+    bus: redis ? new RedisClusterBus(redis, instanceId, { metrics }) : undefined,
+    presence: redis ? new RedisPresence(redis, instanceId, { metrics }) : undefined,
     pushQueue: redis ? (run) => new StreamPushQueue(redis, run, { consumer: config.instanceId ?? instanceId }) : undefined,
     authRequired: config.authRequired,
     // With accounts, pushes go only to devices that are still signed in. Anonymous mode has no sessions.
@@ -118,6 +124,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     largeRoomMembers: config.largeRoomMembers,
     pushCoalesceMs: config.pushCoalesceMs,
     now: overrides.now,
+    metrics,
   });
 
   // Before the first socket: presence heartbeat, subscriptions, push workers.
@@ -125,7 +132,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
 
   const modes = {
     db: stores.kind,
-    redis: redis ? ("redis" as const) : ("memory" as const),
+    redis: redis ? (config.redisSentinel ? ("sentinel" as const) : ("redis" as const)) : ("memory" as const),
     cluster: redis ? ("redis" as const) : ("single" as const),
     jwt: jwt.kind,
     push: overrides.push ? "custom" : pushNames(),
@@ -138,6 +145,11 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     idempotency,
     hub,
     modes,
+    // On the main port unless they have one of their own; in production only behind a token.
+    metrics:
+      config.metricsPort === undefined && (!config.production || config.metricsToken)
+        ? { registry: metrics, token: config.metricsToken }
+        : undefined,
     readiness: redis
       ? async () => {
           await redis.ping();
@@ -169,6 +181,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
     hub,
     stores,
     tls: transport.tls !== undefined,
+    metrics,
     modes,
     async close() {
       wss.clients.forEach((ws) => ws.close(1001, "server shutting down"));
@@ -176,7 +189,7 @@ export async function createRelay(config: Config, overrides: RelayOverrides = {}
       await app.close();
       // Pushes already queued still go out (or are in the shared stream); the stores they read from close next.
       await hub.stop();
-      await redis?.quit().catch(() => {});
+      if (redis) await closeRedis(redis);
       await stores.close();
     },
   };

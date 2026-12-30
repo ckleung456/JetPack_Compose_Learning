@@ -1,4 +1,5 @@
 import { parseTrustProxy, type TrustProxy } from "./http/proxy.js";
+import type { SentinelTarget } from "./infra/redis.js";
 
 /**
  * Environment configuration. Every external dependency is optional: when its variable is missing (or its npm package
@@ -14,6 +15,19 @@ export interface Config {
   databaseUrl?: string;
   /** redis://host:6379 — enables Redis sessions, rate limits and per-room sequences. */
   redisUrl?: string;
+  /**
+   * The same through Redis Sentinel, for a self-hosted primary with replicas and automatic failover: the sentinels
+   * say which node is the primary, and every connection follows it to a new one. Instead of [redisUrl], never both.
+   */
+  redisSentinel?: SentinelTarget;
+  /**
+   * Prometheus metrics (GET /metrics). With a port, they are served there, on a listener of their own for the
+   * cluster's network only, never the public one. Without one, on the main port: open in development, and in
+   * production only with [metricsToken].
+   */
+  metricsPort?: number;
+  /** When set, /metrics wants `Authorization: Bearer <token>` (on either port). */
+  metricsToken?: string;
   /** HS256 secret, at least 32 bytes. Together with the `jose` package, enables real signed JWTs. */
   jwtSecret?: string;
   jwtIssuer: string;
@@ -70,6 +84,28 @@ const nonNegativeInt = (v: string | undefined, fallback: number) => {
 const bool = (v: string | undefined, fallback: boolean) =>
   v === undefined || v === "" ? fallback : ["1", "true", "yes", "on"].includes(v.toLowerCase());
 
+/**
+ * REDIS_SENTINELS ("host:port,host:port"), REDIS_SENTINEL_NAME (the primary's name in the sentinels, default
+ * "mymaster"), REDIS_PASSWORD (the data nodes), REDIS_SENTINEL_PASSWORD (the sentinels, if they want one).
+ */
+export function parseSentinels(env: NodeJS.ProcessEnv): SentinelTarget | undefined {
+  const list = blankToUndefined(env.REDIS_SENTINELS);
+  if (!list) return undefined;
+  if (blankToUndefined(env.REDIS_URL)) throw new Error("set REDIS_URL or REDIS_SENTINELS, not both");
+  const sentinels = list.split(",").map((entry) => {
+    const match = /^\s*([^\s:]+|\[[0-9a-fA-F:]+\]):(\d{1,5})\s*$/.exec(entry);
+    const port = Number(match?.[2]);
+    if (!match || port < 1 || port > 65_535) throw new Error(`REDIS_SENTINELS: "${entry.trim()}" isn't host:port`);
+    return { host: match[1].replace(/^\[|\]$/g, ""), port };
+  });
+  return {
+    sentinels,
+    name: blankToUndefined(env.REDIS_SENTINEL_NAME) ?? "mymaster",
+    password: blankToUndefined(env.REDIS_PASSWORD),
+    sentinelPassword: blankToUndefined(env.REDIS_SENTINEL_PASSWORD),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: int(env.PORT, 8080),
@@ -77,6 +113,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath: env.DB_PATH ?? "./data/chat.db",
     databaseUrl: blankToUndefined(env.DATABASE_URL),
     redisUrl: blankToUndefined(env.REDIS_URL),
+    redisSentinel: parseSentinels(env),
+    metricsPort: env.METRICS_PORT ? int(env.METRICS_PORT, 0) || undefined : undefined,
+    metricsToken: blankToUndefined(env.METRICS_TOKEN),
     jwtSecret: blankToUndefined(env.JWT_SECRET),
     jwtIssuer: env.JWT_ISSUER || "chat-relay",
     accessTtlS: int(env.ACCESS_TTL_S, 15 * 60),

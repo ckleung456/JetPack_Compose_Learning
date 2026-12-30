@@ -1,3 +1,4 @@
+import { Metrics, type Counter } from "../infra/metrics.js";
 import { connectDuplicate, type RedisClient, type RedisConnection } from "../infra/redis.js";
 import type { MsgFrame } from "../protocol.js";
 
@@ -31,6 +32,8 @@ export interface ClusterBusOptions {
    */
   clockMarginMs?: number;
   now?: () => number;
+  /** relay_cluster_publishes_total{kind}, relay_cluster_publish_failures_total, relay_cluster_gaps_total{cause}. */
+  metrics?: Metrics;
 }
 
 /**
@@ -61,10 +64,18 @@ export abstract class ClusterBus {
   private timer?: NodeJS.Timeout;
   private stopping = false;
   protected readonly now: () => number;
+  private readonly published: Counter;
+  private readonly publishFailures: Counter;
+  private readonly gaps: Counter;
 
   constructor(readonly instanceId: string, private readonly options: ClusterBusOptions = {}) {
     this.now = options.now ?? Date.now;
     this.lastPingBack = this.now();
+    const metrics = options.metrics ?? new Metrics();
+    this.published = metrics.counter("relay_cluster_publishes_total", "Events published to other instances, by kind (pings excluded).");
+    this.publishFailures = metrics.counter("relay_cluster_publish_failures_total", "Publishes that failed (a resync follows).");
+    this.gaps = metrics.counter("relay_cluster_gaps_total", "Times this instance's subscription may have missed events: dropped, or silent.");
+    metrics.gaugeFn("relay_cluster_healthy", "1 while this instance hears its own pings, else 0 (/readyz fails).", () => (this.healthy ? 1 : 0));
   }
 
   protected channel(instanceId: string) {
@@ -132,6 +143,7 @@ export abstract class ClusterBus {
   protected subscriptionLost(): void {
     if (this.stopping || this.silentSince !== undefined) return;
     this.silentSince = this.lastPingBack;
+    this.gaps.inc({ cause: "dropped" });
     console.warn("cluster: subscription dropped; events may be lost until it is back");
   }
 
@@ -139,6 +151,7 @@ export abstract class ClusterBus {
   async check(): Promise<void> {
     if (this.silentSince === undefined && this.now() - this.lastPingBack > (this.options.silentAfterMs ?? 10_000)) {
       this.silentSince = this.lastPingBack;
+      this.gaps.inc({ cause: "silent" });
       console.warn(`cluster: no ping back since ${new Date(this.lastPingBack).toISOString()}; events may be lost`);
     }
     await this.send(this.channel(this.instanceId), { kind: "ping" });
@@ -148,7 +161,9 @@ export abstract class ClusterBus {
     const payload = JSON.stringify({ v: 1, from: this.instanceId, event } satisfies Envelope);
     try {
       await this.publish(channel, payload);
+      if (event.kind !== "ping") this.published.inc({ kind: event.kind });
     } catch (e) {
+      this.publishFailures.inc();
       if (this.failedSince === undefined) {
         this.failedSince = this.now();
         console.warn(`cluster: publish failed (${(e as Error).message}); a resync will follow`);

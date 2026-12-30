@@ -1,6 +1,7 @@
 import { MemoryBroker, type ClusterBus, type ClusterEvent } from "./cluster/bus.js";
 import { HEARTBEAT_MS, LocalPresence, type Presence, type RemoteSocket } from "./cluster/presence.js";
 import { MemoryPushQueue, type PushJob, type PushQueue } from "./delivery/pushQueue.js";
+import { LATENCY_BUCKETS, Metrics, type Counter, type Histogram } from "./infra/metrics.js";
 import { MemoryMembers, type MemberCache } from "./members/index.js";
 import { LIMITS, PROTOCOL_VERSION, cleanName, cleanRoomName, parseClientFrame, toRoomId, type ClientFrame, type MsgFrame, type PushProviderName, type ServerFrame } from "./protocol.js";
 import { SILENT_PUSH_PROVIDERS, type PushSender } from "./push.js";
@@ -61,6 +62,8 @@ export interface HubOptions {
   gapRecheckMs?: number;
   now?: () => number;
   random?: () => number;
+  /** Where the hub's metrics go (see README "Metrics"); its own registry when left out. */
+  metrics?: Metrics;
 }
 
 /**
@@ -131,6 +134,15 @@ export class Hub {
   private readonly random: () => number;
   /** Resyncs waiting for their turn (see recover), cancelled on stop. */
   private pendingResyncs = new Set<NodeJS.Timeout>();
+  private readonly stats: {
+    messages: Counter;
+    lookupSeconds: Histogram;
+    lookupUsers: Histogram;
+    lookupFailures: Counter;
+    resyncs: Counter;
+    resyncsSkipped: Counter;
+    resyncSockets: Counter;
+  };
   private nextConnId = 0;
 
   constructor(options: HubOptions) {
@@ -153,6 +165,22 @@ export class Hub {
     this.resyncMaxSpreadMs = options.resyncMaxSpreadMs ?? RESYNC_MAX_SPREAD_MS;
     this.gapRecheckMs = options.gapRecheckMs ?? HEARTBEAT_MS + 1_000;
     this.random = options.random ?? Math.random;
+    const metrics = options.metrics ?? new Metrics();
+    this.stats = {
+      messages: metrics.counter("relay_messages_total", "Messages stored and fanned out by this instance."),
+      lookupSeconds: metrics.histogram("relay_presence_lookup_seconds", "Time to read where a message's recipients are connected (one per message).", LATENCY_BUCKETS),
+      lookupUsers: metrics.histogram("relay_presence_lookup_users", "Users looked up per message: the room's members (the cost grows with this).", [1, 5, 10, 50, 100, 200, 500, 1_000, 5_000, 20_000]),
+      lookupFailures: metrics.counter("relay_presence_lookup_failures_total", "Presence reads that failed (delivered on this instance only; a resync follows)."),
+      resyncs: metrics.counter("relay_resyncs_total", "Resyncs run, by trigger: gap (own subscription) or broadcast (another instance's failed publish)."),
+      resyncsSkipped: metrics.counter("relay_resyncs_skipped_total", "Gaps with no other instance in sight: nothing could be lost, nothing resynced."),
+      resyncSockets: metrics.counter("relay_resync_sockets_total", "Sockets told to resync, by form: resync (v5), hints (v3/v4), close (older)."),
+    };
+    metrics.gaugeFn("relay_sockets", "Open sockets on this instance.", () => {
+      let n = 0;
+      for (const conns of this.online.values()) n += conns.size;
+      return n;
+    });
+    metrics.gaugeFn("relay_users_connected", "Users with at least one socket on this instance.", () => this.online.size);
     this.bus.onEvent((event) => void this.onClusterEvent(event).catch((e) => console.error("cluster event failed", e)));
     this.bus.onGap((sinceMs) => void this.recoverAfterGap(sinceMs).catch((e) => console.error("resync failed", e)));
   }
@@ -586,6 +614,7 @@ export class Hub {
     const large = members.length > this.largeRoomMembers;
     const everyone = [...new Set([...members, senderId])];
 
+    this.stats.messages.inc();
     this.deliverLocal(message, everyone, large, origin);
     const remote = await this.remoteSockets(everyone);
     const byInstance = new Map<string, string[]>();
@@ -640,9 +669,11 @@ export class Hub {
    * notification instead).
    */
   private async remoteSockets(userIds: string[]): Promise<Map<string, RemoteSocket[]>> {
+    this.stats.lookupUsers.observe(userIds.length);
     try {
-      return await this.presence.remote(userIds);
+      return await this.stats.lookupSeconds.time(() => this.presence.remote(userIds));
     } catch (e) {
+      this.stats.lookupFailures.inc();
       console.warn("presence lookup failed; delivering on this instance only", e);
       this.bus.deliveryFailed();
       return new Map();
@@ -664,6 +695,7 @@ export class Hub {
         this.tellDeletedLocal(event.userId, event.recipients);
         return;
       case "resync":
+        this.stats.resyncs.inc({ trigger: "broadcast" });
         await this.recover(event.sinceMs);
         return;
     }
@@ -686,9 +718,11 @@ export class Hub {
       }
     };
     if (!(await othersMayHavePublished())) {
+      this.stats.resyncsSkipped.inc();
       console.warn("cluster: no other instance since the gap; nothing to resync");
       return;
     }
+    this.stats.resyncs.inc({ trigger: "gap" });
     await this.recover(sinceMs);
   }
 
@@ -741,6 +775,8 @@ export class Hub {
 
   private resyncOne(conn: Connection, rooms: MissedRoom[]): void {
     if (!conn.userId || !this.online.get(conn.userId)?.has(conn)) return; // closed before its turn
+    const form = (conn.v ?? 0) >= V5 ? "resync" : (conn.v ?? 0) >= V3 ? "hints" : "close";
+    this.stats.resyncSockets.inc({ form });
     if ((conn.v ?? 0) >= V5) {
       conn.send({ type: "resync", rooms: rooms.map((r) => ({ roomId: r.roomId, fromSeq: r.seqs[0] })) });
     } else if ((conn.v ?? 0) >= V3) {

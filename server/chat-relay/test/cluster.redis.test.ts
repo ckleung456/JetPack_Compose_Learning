@@ -4,7 +4,8 @@ import { RedisClusterBus, type ClusterEvent } from "../src/cluster/bus.js";
 import { RedisPresence } from "../src/cluster/presence.js";
 import type { PushJob } from "../src/delivery/pushQueue.js";
 import { StreamPushQueue } from "../src/delivery/streamPushQueue.js";
-import { REDIS_OPTIONS, connectDuplicate, connectRedis, type RedisClient } from "../src/infra/redis.js";
+import { Metrics } from "../src/infra/metrics.js";
+import { REDIS_OPTIONS, connectDuplicate, connectRedis, timedRedis, type RedisClient } from "../src/infra/redis.js";
 
 /*
  * The Redis side of running several instances, against a real Redis (7+): the presence Lua, pub/sub between buses,
@@ -34,6 +35,27 @@ describe.skipIf(!redis)("Redis connections", () => {
       expect(conn.options.reconnectOnError).toBe(REDIS_OPTIONS.reconnectOnError);
       expect(conn.options.enableOfflineQueue).toBe(false);
     }
+    dup.disconnect();
+  });
+
+  it("times each command into metrics: EVAL for scripts, else its name; counts failures; reports the connection", async () => {
+    const metrics = new Metrics();
+    const timed = timedRedis(redis!, metrics);
+
+    await timed.eval("return 1", 0);
+    await timed.call("PUBLISH", `test:${randomUUID()}`, "x");
+    await timed.ping();
+    await expect(timed.call("NOSUCHCOMMAND")).rejects.toThrow();
+
+    expect(metrics.value("relay_redis_command_seconds_count", 'command="EVAL"')).toBe(1);
+    expect(metrics.value("relay_redis_command_seconds_count", 'command="PUBLISH"')).toBe(1);
+    expect(metrics.value("relay_redis_command_seconds_count", 'command="PING"')).toBe(1);
+    expect(metrics.value("relay_redis_command_errors_total", 'command="NOSUCHCOMMAND",error="ERR"')).toBe(1);
+    expect(metrics.value("relay_redis_up")).toBe(1);
+    // Everything else is the client itself: its options, and the connections it duplicates (left untimed).
+    expect((timed as unknown as { options: unknown }).options).toBe((redis as unknown as { options: unknown }).options);
+    const dup = await connectDuplicate(timed, "test");
+    expect(await dup.ping()).toBe("PONG");
     dup.disconnect();
   });
 });
@@ -88,7 +110,9 @@ describe.skipIf(!redis)("RedisPresence", () => {
   });
 
   it("writes its sockets again at the next heartbeat when Redis lost them (restarted empty)", async () => {
-    const [a, b] = [presence(randomUUID()), presence(randomUUID())];
+    const metrics = new Metrics();
+    const a = presence(randomUUID());
+    const b = new RedisPresence(redis!, randomUUID(), { heartbeatMs: 0, deadAfterMs: 1_000, metrics });
     const user = randomUUID();
     await a.start();
     await b.start();
@@ -101,6 +125,8 @@ describe.skipIf(!redis)("RedisPresence", () => {
     await b.heartbeat();
 
     expect((await a.remote([user])).get(user)).toEqual([{ instanceId: (b as any).instanceId, deviceId: "phone" }]);
+    expect(metrics.value("relay_presence_rewrites_total", 'reason="lost"')).toBe(1);
+    expect(metrics.value("relay_presence_rewritten_sockets_total")).toBe(1);
     await a.stop();
     await b.stop();
   });
@@ -152,8 +178,10 @@ describe.skipIf(!redis)("RedisPresence", () => {
   });
 
   it("tells whether another instance was live since a time: false for one alone", async () => {
-    await new Promise((r) => setTimeout(r, 1_100)); // the earlier tests' instances are past deadAfterMs
-    const [a, b] = [presence(randomUUID()), presence(randomUUID())];
+    // An instance set of their own: whatever else runs against this Redis isn't in it.
+    const instancesKey = `test:instances:${randomUUID()}`;
+    const alone = (id: string) => new RedisPresence(redis!, id, { heartbeatMs: 0, deadAfterMs: 1_000, instancesKey });
+    const [a, b] = [alone(randomUUID()), alone(randomUUID())];
     const since = Date.now();
     await a.start();
 

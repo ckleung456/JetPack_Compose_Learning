@@ -114,6 +114,19 @@ everyone out, and also clears rate-limit windows and idempotency keys. The rest 
 | Push stream | A missing consumer group is created again, from the start of the stream |
 | Resync | Every instance resyncs at about the same moment, and each socket told syncs right away. Up to 200 sockets per instance are told at once; more are spread at random over count / 200 seconds, at most 30 s, so the database sees a steady load rather than everyone in the same second. An instance that had no other instance in sight since the gap (checked again after one heartbeat, in case theirs aren't back yet) resyncs nothing: its own sockets never go through Redis |
 
+**High availability.** Run a primary with at least one replica and automatic failover:
+
+- **Managed Redis** (ElastiCache, Memorystore, Azure Cache): one endpoint that moves to the new primary. Set
+  `REDIS_URL` to it (`rediss://` for TLS); the `READONLY` reconnect above covers the moment it moves.
+- **Self-hosted, with Sentinel:** set `REDIS_SENTINELS` (e.g. three sentinels on separate hosts, quorum 2) and
+  `REDIS_SENTINEL_NAME` instead of `REDIS_URL`. Every connection asks the sentinels for the primary, listens to them
+  for a failover and moves at once (tested against a real failover: writes and pub/sub carried on within about a
+  second, and no presence was lost, since the replica had it). Sentinel connections don't use TLS here: keep them on a
+  private network.
+
+Redis Cluster isn't supported, on purpose: one node has headroom well beyond this server's load (see [Metrics](#metrics)
+for when that changes), and the Lua scripts keep several keys together, which Cluster only allows within one slot.
+
 **Probes.** Use `/readyz` for readiness only, never for liveness. It fails while this instance's subscription is
 silent or Redis is down; as readiness that only stops new traffic, which couldn't sign in meanwhile anyway. As a
 liveness probe, one Redis blip would restart every instance at once and reconnect every client, the worst herd there
@@ -121,6 +134,32 @@ is. `/healthz` answers as long as the process runs: use that for liveness.
 
 Try it: `JWT_SECRET=$(openssl rand -base64 48) docker compose --profile cluster up --build` runs two instances behind
 nginx on `:8080`.
+
+### Metrics
+
+`GET /metrics` in the Prometheus text format, per instance. With `METRICS_PORT` they are served on a listener of
+their own (plain HTTP, nothing else on it: expose it to the cluster's network only, e.g. a pod port the Service
+doesn't publish); without it, on `PORT`, open in development and in production only with `METRICS_TOKEN`
+(`Authorization: Bearer <token>`, also wanted on `METRICS_PORT` when set). Scrapes skip the rate limit and touch
+neither Redis nor the database, so they keep working while those are down.
+
+| Metric | What it tells |
+|---|---|
+| `relay_messages_total` | Messages stored here |
+| `relay_presence_lookup_seconds`, `relay_presence_lookup_users` | Per message: how long reading where its recipients are took, and how many members that read covered. **The first scaling limit**: in big rooms each message reads every member |
+| `relay_cluster_publishes_total{kind}` | Events sent to other instances; `kind="deliver"` / `relay_messages_total` is publishes per message |
+| `relay_cluster_publish_failures_total`, `relay_cluster_gaps_total{cause}`, `relay_cluster_healthy` | Lost-event risk: failed publishes, subscription drops or silences, and whether this instance hears its own pings |
+| `relay_resyncs_total{trigger}`, `relay_resyncs_skipped_total`, `relay_resync_sockets_total{form}` | Resyncs after gaps, the ones skipped (instance alone), and sockets told, by app version |
+| `relay_presence_rewrites_total{reason}`, `relay_presence_rewritten_sockets_total` | Presence written again: `lost` (Redis came back empty), `stale` (this instance stalled), `renew` (TTL) |
+| `relay_redis_command_seconds{command}`, `relay_redis_command_errors_total{command,error}`, `relay_redis_up` | Redis as this instance sees it: latency per command (EVAL = the Lua scripts), errors by Redis's code (`BUSYGROUP` at startup is expected; `connection` means no answer) |
+| `relay_sockets`, `relay_users_connected` | Load on this instance |
+| `relay_event_loop_delay_seconds{quantile}`, `relay_process_resident_memory_bytes` | The process: everything shares one thread, so a slow Lua call or a blocking query shows up here as delay for every socket. Delay is since the previous scrape (one scraper per instance) |
+
+**When to take the next step** (see the scaling path in Limitations), on Redis's side too: CPU of the Redis process
+above ~60% sustained (it runs commands on one core), `SLOWLOG GET` showing scripts over 5 ms (`CONFIG SET
+slowlog-log-slower-than 5000`), or memory above ~70% of `maxmemory`. A Redis exporter (e.g. `oliver006/redis_exporter`)
+puts those in Prometheus. Here: `histogram_quantile(0.99, rate(relay_presence_lookup_seconds_bucket[5m]))` above a
+few ms, or `relay_presence_lookup_users` in the thousands, means big rooms are what to fix first.
 
 ## Modes: production services when present, local stand-ins otherwise
 
@@ -195,6 +234,7 @@ docker compose up -d                       # postgres:17 and redis:7
 npm run db:migrate                         # schema + partitions; safe to run again
 npm run dev                                # Modes: db=postgres redis=redis jwt=jose ...
 REDIS_URL=redis://localhost:6379 npm test  # also runs the session and cluster tests against Redis
+REDIS_SENTINELS=localhost:26379 npx vitest run test/sentinel.redis.test.ts  # a real failover (test setups only!)
 ```
 
 ## Schema and partitions
@@ -308,6 +348,8 @@ Clients sync with `seq > cursor`, so a gap is harmless.
 | `PORT` | `8080` | |
 | `DB_PATH` | `./data/chat.db` | SQLite file, used when `DATABASE_URL` is blank |
 | `DATABASE_URL`, `REDIS_URL` | blank | See the modes table |
+| `REDIS_SENTINELS`, `REDIS_SENTINEL_NAME`, `REDIS_PASSWORD`, `REDIS_SENTINEL_PASSWORD` | blank, `mymaster` | Redis through Sentinel instead of `REDIS_URL` (never both): sentinels as `host:port,host:port`, the primary's name in them, the passwords. See [Redis restarts and failover](#redis-restarts-and-failover) |
+| `METRICS_PORT`, `METRICS_TOKEN` | blank | Prometheus metrics: on a port of their own, or on `PORT` (open in development; in production only with the token). See [Metrics](#metrics) |
 | `JWT_SECRET`, `JWT_ISSUER` | blank, `chat-relay` | |
 | `ACCESS_TTL_S`, `REFRESH_TTL_S` | `900`, `2592000` | |
 | `REFRESH_REUSE_GRACE_S` | `60` | How long a just-rotated refresh token may be sent again (a retry after a lost response). `0` turns it off |
@@ -422,8 +464,11 @@ through JPush, which routes each push through that brand's own channel; see
   limited. Private rooms are a planned feature of their own: an owner per room, invites (a link or code) as the only
   way in, private rooms left out of search, and owners able to remove members. Room ids would then stop being the
   name, so two private rooms could share one.
-- Several instances need one Redis node (or Sentinel), not Redis Cluster; see [Several instances](#several-instances).
-  Redis should persist (AOF): restarting it empty signs everyone out; see [Redis restarts](#redis-restarts-and-failover).
+- Several instances share one Redis primary with a replica and automatic failover (managed, or Sentinel), not Redis
+  Cluster: one node has headroom far beyond this server's load. The first limit is per-message presence reads in very
+  large rooms (`relay_presence_lookup_*` in [Metrics](#metrics)); the scaling path is presence per room, then one
+  Redis per job (sessions, realtime, pushes), and only then Redis Cluster. Redis should persist (AOF): restarting it
+  empty signs everyone out; see [Redis restarts](#redis-restarts-and-failover).
   Without Redis, one process holds every connection.
 - `sentAt` is increasing per instance, not across them (clock skew). Order is by `seq`; apps before v2, which sync by
   time, could miss a message stored by another instance.

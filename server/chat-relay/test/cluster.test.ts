@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryBroker, type MemoryClusterBus } from "../src/cluster/bus.js";
 import type { Presence, RemoteSocket } from "../src/cluster/presence.js";
 import { CLOSE_RESYNC, CLOSE_UNAUTHORIZED, Hub, type Connection, type HubOptions } from "../src/hub.js";
+import { Metrics } from "../src/infra/metrics.js";
 import { MemoryMembers } from "../src/members/index.js";
 import type { MsgFrame, ServerFrame } from "../src/protocol.js";
 import type { PushOptions, PushSender } from "../src/push.js";
@@ -96,7 +97,7 @@ describe("several instances", () => {
   const instances = new Map<string, { hub: Hub; bus: MemoryClusterBus; push: FakePush }>();
 
   const instance = async (id: string, largeRoomMembers?: number, extra: Partial<HubOptions> = {}) => {
-    const bus = broker.bus(id, { now: () => clock, silentAfterMs: 10_000, clockMarginMs: 5_000 });
+    const bus = broker.bus(id, { now: () => clock, silentAfterMs: 10_000, clockMarginMs: 5_000, metrics: extra.metrics });
     const push = new FakePush();
     const seq = shared.seq;
     const hub = new Hub({
@@ -580,6 +581,68 @@ describe("several instances", () => {
       await a.stop();
       vi.advanceTimersByTime(1_000);
       expect(conns.every((c) => c.of("resync").length === 1)).toBe(true);
+    });
+  });
+
+  describe("metrics", () => {
+    it("count messages, the members looked up per message, and the publishes it took", async () => {
+      const metrics = new Metrics();
+      const a = await instance("A", undefined, { metrics });
+      const b = await instance("B");
+      const alice = await connect(a, "alice");
+      await connect(b, "bob");
+      await connect(b, "carol");
+
+      await send(a, alice, "m1");
+      await send(a, alice, "m2");
+
+      expect(metrics.value("relay_messages_total")).toBe(2);
+      expect(metrics.value("relay_presence_lookup_users_count")).toBe(2);
+      expect(metrics.value("relay_presence_lookup_users_sum")).toBe(6); // 3 members, twice
+      expect(metrics.value("relay_presence_lookup_seconds_count")).toBe(2);
+      expect(metrics.value("relay_cluster_publishes_total", 'kind="deliver"')).toBe(2); // one per message: B
+      expect(metrics.value("relay_sockets")).toBe(1);
+      expect(metrics.value("relay_users_connected")).toBe(1);
+      expect(metrics.value("relay_cluster_healthy")).toBe(1);
+    });
+
+    it("count gaps by cause, resyncs by trigger, and the sockets told by form", async () => {
+      const metrics = new Metrics();
+      const a = await instance("A");
+      const b = await instance("B", undefined, { metrics });
+      const alice = await connect(a, "alice");
+      await connect(b, "bob", "bob-phone", 5);
+      await connect(b, "carol", "carol-phone", 4);
+      await connect(b, "dave", "dave-phone", 2);
+      await send(a, alice, "m1");
+
+      const busB = instances.get("B")!.bus;
+      busB.dropSubscription();
+      expect(metrics.value("relay_cluster_healthy")).toBe(0);
+      clock += 1_000;
+      await busB.check();
+      await settle();
+      await settle();
+
+      expect(metrics.value("relay_cluster_gaps_total", 'cause="dropped"')).toBe(1);
+      expect(metrics.value("relay_resyncs_total", 'trigger="gap"')).toBe(1);
+      for (const form of ["resync", "hints", "close"]) expect(metrics.value("relay_resync_sockets_total", `form="${form}"`)).toBe(1);
+    });
+
+    it("count a gap skipped because the instance was alone", async () => {
+      const metrics = new Metrics();
+      const a = await instance("A", undefined, { metrics });
+      await connect(a, "alice");
+
+      const bus = instances.get("A")!.bus;
+      bus.dropSubscription();
+      clock += 1_000;
+      await bus.check();
+      await settle();
+      await settle();
+
+      expect(metrics.value("relay_resyncs_skipped_total")).toBe(1);
+      expect(metrics.value("relay_resyncs_total", 'trigger="gap"')).toBeUndefined();
     });
   });
 });

@@ -6,6 +6,8 @@ import type { Hub } from "../hub.js";
 import { LIMITS_RATE, type RateLimiter } from "../ratelimit/index.js";
 import type { Stores } from "../store/types.js";
 import { AppError, unauthorized } from "../util/errors.js";
+import type { Metrics } from "../infra/metrics.js";
+import { METRICS_CONTENT_TYPE, scrape } from "./metrics.js";
 import { hstsHeader, isSecureRequest, type Transport } from "./tls.js";
 import { authRoutes } from "./routes/auth.js";
 import { deviceRoutes } from "./routes/devices.js";
@@ -31,6 +33,11 @@ export interface AppDeps {
   readiness?: () => Promise<void>;
   /** Startup summary shown by /healthz, e.g. { db: "sqlite", redis: "memory", jwt: "mock" }. */
   modes?: Record<string, string>;
+  /**
+   * GET /metrics on this port, wanting [token] when set. Left out when they are served on a port of their own, or in
+   * production without a token (see Config.metricsPort).
+   */
+  metrics?: { registry: Metrics; token?: string };
   /** TLS served by this process, and whether plain requests are refused (production). Plain HTTP when left out. */
   transport?: Transport;
   now?: () => number;
@@ -121,13 +128,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   });
 
-  // Every request counts against its IP, except the health checks a load balancer polls.
+  // Every request counts against its IP, except the health checks a load balancer polls and the metrics scrapes (the
+  // limit lives in Redis, and metrics must stay readable while Redis is down).
   app.addHook("onRequest", async (request) => {
-    if (request.url === "/healthz" || request.url === "/readyz") return;
+    if (request.url === "/healthz" || request.url === "/readyz" || (deps.metrics && request.url === "/metrics")) return;
     await enforceLimit(deps.limiter, `ip:${request.ip}`, LIMITS_RATE.ipPerMinute, 60_000);
   });
 
   app.get("/healthz", async (_request, reply) => reply.type("text/plain").send("ok"));
+  if (deps.metrics) {
+    const { registry, token } = deps.metrics;
+    app.get("/metrics", async (request, reply) => {
+      const { status, body } = scrape(registry, token, request.headers.authorization);
+      return reply.code(status).type(status === 200 ? METRICS_CONTENT_TYPE : "text/plain").send(body);
+    });
+  }
   app.get("/readyz", async () => {
     await deps.stores.ping();
     await deps.readiness?.();
