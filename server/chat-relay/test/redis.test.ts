@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REDIS_OPTIONS, RETRY_BASE_MS, RETRY_CAP_MS, reconnectOnError, retryDelay } from "../src/infra/redis.js";
+import { REDIS_OPTIONS, RETRY_BASE_MS, RETRY_CAP_MS, errorCode, reconnectOnError, retryDelay } from "../src/infra/redis.js";
 
 describe("Redis reconnects", () => {
   it("waits up to an exponential ceiling: 100, 200, 400 ms ... capped at 3 s", () => {
@@ -19,6 +19,14 @@ describe("Redis reconnects", () => {
     expect(reconnectOnError(new Error("READONLY You can't write against a read only replica."))).toBe(1);
     expect(reconnectOnError(new Error("NOSCRIPT No matching script"))).toBe(false);
     expect(reconnectOnError(new Error("ERR wrong number of arguments"))).toBe(false);
+  });
+
+  it("labels a failed command by Redis's error code, or the connection when it never got an answer", () => {
+    expect(errorCode(new Error("BUSYGROUP Consumer Group name already exists"))).toBe("BUSYGROUP");
+    expect(errorCode(new Error("READONLY You can't write against a read only replica."))).toBe("READONLY");
+    expect(errorCode(new Error("ERR unknown command 'X'"))).toBe("ERR");
+    expect(errorCode(new Error("Stream isn't writeable and enableOfflineQueue options is false"))).toBe("connection");
+    expect(errorCode(new Error("connect ECONNREFUSED 127.0.0.1:6379"))).toBe("connection");
   });
 
   it("every connection gets these options, and fails commands fast while disconnected", () => {

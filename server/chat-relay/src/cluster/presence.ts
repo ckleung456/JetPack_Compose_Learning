@@ -1,3 +1,4 @@
+import { Metrics, type Counter } from "../infra/metrics.js";
 import type { RedisLike } from "../infra/redis.js";
 
 /** One of a user's sockets on another instance. [deviceId] is null until that socket's hello says which install. */
@@ -138,12 +139,29 @@ export class RedisPresence implements Presence {
   private timer?: NodeJS.Timeout;
   /** Redis time of the last full rewrite. */
   private renewedAt = 0;
+  private readonly rewrites: Counter;
+  private readonly rewritten: Counter;
 
   constructor(
     private readonly redis: RedisLike,
     private readonly instanceId: string,
-    private readonly options: { heartbeatMs?: number; deadAfterMs?: number; renewMs?: number } = {}
-  ) {}
+    private readonly options: {
+      heartbeatMs?: number;
+      deadAfterMs?: number;
+      renewMs?: number;
+      metrics?: Metrics;
+      /** The instance set's key (default relay:instances): tests that need to be alone in it use their own. */
+      instancesKey?: string;
+    } = {}
+  ) {
+    const metrics = options.metrics ?? new Metrics();
+    this.rewrites = metrics.counter("relay_presence_rewrites_total", "Times this instance wrote all its sockets' presence again, by reason: lost (Redis restarted empty), stale (this instance stalled), renew (TTL).");
+    this.rewritten = metrics.counter("relay_presence_rewritten_sockets_total", "Sockets written by those rewrites.");
+  }
+
+  private get instances() {
+    return this.options.instancesKey ?? INSTANCES;
+  }
 
   private get deadAfterMs() {
     return this.options.deadAfterMs ?? DEAD_AFTER_MS;
@@ -170,7 +188,7 @@ export class RedisPresence implements Presence {
     const lists = (await this.redis.eval(
       REMOTE,
       keys.length + 1,
-      INSTANCES,
+      this.instances,
       ...keys,
       this.instanceId,
       this.deadAfterMs
@@ -197,18 +215,25 @@ export class RedisPresence implements Presence {
   async othersLiveSince(sinceMs: number): Promise<boolean> {
     // An instance whose last heartbeat is less than DEAD_AFTER_MS before [sinceMs] was still live then.
     const from = Math.floor(sinceMs - this.deadAfterMs);
-    return Number(await this.redis.eval(OTHERS_SINCE, 1, INSTANCES, this.instanceId, from)) === 1;
+    return Number(await this.redis.eval(OTHERS_SINCE, 1, this.instances, this.instanceId, from)) === 1;
   }
 
   /** Marks this instance live; writes all its sockets again if Redis may have lost them, or the TTL is due. */
   async heartbeat(): Promise<void> {
-    const [now, prev] = (await this.redis.eval(HEARTBEAT, 1, INSTANCES, this.instanceId)) as [number, number];
+    const [now, prev] = (await this.redis.eval(HEARTBEAT, 1, this.instances, this.instanceId)) as [number, number];
     const lost = prev < 0 || now - prev >= this.deadAfterMs;
     const due = now - this.renewedAt >= (this.options.renewMs ?? RENEW_MS);
     if (!lost && !due) return;
-    if (lost && this.mine.size > 0) {
+    if (this.mine.size === 0) {
+      // Nothing to write (every start lands here: a new instance has no previous heartbeat).
+      this.renewedAt = now;
+      return;
+    }
+    if (lost) {
       console.warn(`presence: ${prev < 0 ? "this instance was missing from Redis" : "heartbeat was stale"}; writing ${this.mine.size} sockets again`);
     }
+    this.rewrites.inc({ reason: prev < 0 ? "lost" : lost ? "stale" : "renew" });
+    this.rewritten.inc(undefined, this.mine.size);
     await this.rewriteAll();
     this.renewedAt = now;
   }
@@ -233,6 +258,6 @@ export class RedisPresence implements Presence {
     clearInterval(this.timer);
     const byUser = [...this.mine].map(([connId, s]) => this.disconnected(connId, s.userId));
     await Promise.allSettled(byUser);
-    await this.redis.eval("return redis.call('ZREM', KEYS[1], ARGV[1])", 1, INSTANCES, this.instanceId);
+    await this.redis.eval("return redis.call('ZREM', KEYS[1], ARGV[1])", 1, this.instances, this.instanceId);
   }
 }
